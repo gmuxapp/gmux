@@ -131,8 +131,9 @@ run_with_prose() {
   )
 }
 
+# commit SUBJECT [extra git-commit args, e.g. -m BODY]
 commit() {
-  git -c commit.gpgsign=false commit --allow-empty --quiet -m "$1"
+  git -c commit.gpgsign=false commit --allow-empty --quiet -m "$1" "${@:2}"
 }
 
 # ── Test: docs / chore alone do not trigger a release ──
@@ -252,6 +253,159 @@ echo "breaking (release) commit still surfaces:"
   changelog=$(cat apps/website/src/content/docs/changelog.mdx)
   assert_contains "breaking release commit in Breaking section" "### Breaking"      "$changelog"
   assert_contains "breaking release commit body present"        "rename WEBHOOK_URL" "$changelog"
+)
+
+# ── Test: reverted commits are hidden along with their revert ──
+#
+# cliff.toml skips revert commits, but the commit a revert undoes must
+# not be announced (or bump the version) either. Regression: v2.2.0's
+# release PR listed #544 although #545 had reverted it.
+#
+# The repo squash-merges with the PR title as subject and the PR body
+# as body, so main sees these shapes (all written by hand here, so the
+# tests don't depend on the runner's git version):
+#
+#   revert: <what> (#N) (#M)            hand-written, like #545
+#   Revert "feat: x (#N)" (#M)          GitHub's Revert button, body
+#                                       "Reverts gmuxapp/gmux#N"
+#   This reverts commit <sha>.          git revert's trailer, if kept
+#   Reapply "feat: x"                   git >= 2.43 reverting a revert
+
+# changelog_after REPO: run version.sh and print the changelog.
+changelog_after() {
+  run_script "$1" >/dev/null
+  cat "$1/apps/website/src/content/docs/changelog.mdx"
+}
+
+echo ""
+echo "Reverted commits:"
+(
+  # #545's shape: target named by PR number in a conventional subject,
+  # body is free prose.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "fix: keep me (#3)"
+  commit "feat(daemon): surface peer-link health (#4)"
+  commit "revert: peer-link health + diagnostics (#4) (#5)" -m "Too complex for a patch release."
+
+  assert_eq "reverted feat does not bump minor" "v1.0.1" "$(run_version "$tmp" --dry-run)"
+  changelog=$(changelog_after "$tmp")
+  assert_contains     "unrelated fix still listed"        "keep me"          "$changelog"
+  assert_not_contains "revert: (#N) (#M) target hidden"    "peer-link health" "$changelog"
+)
+(
+  # GitHub's Revert button, squash-merged.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: kept feature (#1)"
+  commit "feat: button feature (#2)"
+  commit 'Revert "feat: button feature (#2)" (#3)' -m "Reverts gmuxapp/gmux#2"
+
+  changelog=$(changelog_after "$tmp")
+  assert_contains     "unreverted feat still listed"      "kept feature"   "$changelog"
+  assert_not_contains "Revert button target hidden"       "button feature" "$changelog"
+)
+(
+  # Target named only in the body ("Reverts <repo>#N").
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "fix: keep me (#5)"
+  commit "feat: the thing (#6)"
+  commit "revert: drop the thing again (#7)" -m "Reverts gmuxapp/gmux#6"
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "body 'Reverts <repo>#N' target hidden" "the thing (" "$changelog"
+)
+(
+  # git's trailer, short or full SHA; a fully reverted history is no release.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: only change"
+  commit "revert: only change" -m "This reverts commit $(git rev-parse HEAD)."
+  assert_contains "fully reverted history is a no-op release" "No releasable commits" "$(run_script "$tmp")"
+
+  commit "fix: second change"
+  commit "revert: second change" -m "This reverts commit $(git rev-parse --short HEAD)."
+  assert_contains "short-SHA trailer: still a no-op release" "No releasable commits" "$(run_script "$tmp")"
+)
+(
+  # Revert button on a revert re-lands the original.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: relanded feature (#8)"
+  commit 'Revert "feat: relanded feature (#8)" (#9)' -m "Reverts gmuxapp/gmux#8"
+  commit 'Revert "Revert "feat: relanded feature (#8)" (#9)" (#10)' -m "Reverts gmuxapp/gmux#9"
+
+  assert_eq "button re-land bumps minor" "v1.1.0" "$(run_version "$tmp" --dry-run)"
+  assert_contains "button re-land listed" "relanded feature" "$(changelog_after "$tmp")"
+)
+(
+  # Revert button on a #545-style revert re-lands #4.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat(daemon): surface peer-link health (#4)"
+  commit "revert: peer-link health + diagnostics (#4) (#5)" -m "Too complex for a patch release."
+  commit 'Revert "revert: peer-link health + diagnostics (#4) (#5)" (#11)' -m "Reverts gmuxapp/gmux#5"
+
+  assert_contains "re-land of a #545-style revert listed" "peer-link health" "$(changelog_after "$tmp")"
+)
+(
+  # git >= 2.43 names a revert of a revert `Reapply "<orig>"`.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: reapplied feature"
+  orig=$(git rev-parse HEAD)
+  commit 'Revert "feat: reapplied feature"' -m "This reverts commit $orig."
+  commit 'Reapply "feat: reapplied feature"' -m "This reverts commit $(git rev-parse HEAD)."
+
+  assert_contains "Reapply (git trailer) re-lands" "reapplied feature" "$(changelog_after "$tmp")"
+)
+(
+  # Reapply squash-merged: the PR body replaced git's trailer, so only
+  # the subject says what comes back.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: reapplied feature (#12)"
+  commit 'Revert "feat: reapplied feature (#12)" (#13)' -m "Reverts gmuxapp/gmux#12"
+  commit 'Reapply "feat: reapplied feature (#12)" (#14)' -m "Fixed now, bringing it back."
+
+  assert_contains "Reapply (squashed, no trailer) re-lands" "reapplied feature" "$(changelog_after "$tmp")"
+)
+(
+  # A revert's prose may cite other commits; only its target is hidden.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: cited feature (#15)"
+  cited=$(git rev-parse --short=8 HEAD)
+  commit "feat: target feature (#16)"
+  target=$(git rev-parse --short=8 HEAD)
+  commit "revert: target feature (#16) (#17)" -m "Reverts the squash of #16 (\`$target\`). Its follow-up \`$cited\` (merged as $cited) stays."
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "revert target hidden"                    "target feature" "$changelog"
+  assert_contains     "SHA cited in a revert's prose stays listed" "cited feature" "$changelog"
+)
+(
+  # Only revert commits hide anything.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: cited feature (#18)"
+  commit "fix: follow-up to #18 (#19)" -m "This reverts commit $(git rev-parse HEAD)."
+
+  assert_contains "a fix citing a commit leaves it listed" "cited feature" "$(changelog_after "$tmp")"
+)
+(
+  # Reverting an already released commit says nothing in the changelog
+  # (documented limitation): the target is outside the range.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: released feature (#20)"
+  git tag v1.1.0
+  commit "revert: released feature (#20) (#21)" -m "This reverts commit $(git rev-parse HEAD)."
+
+  output=$(run_script "$tmp")
+  assert_contains     "revert of a released commit is no release" "No releasable commits"    "$output"
+  assert_not_contains "released target is not reported as skipped" "Skipping reverted commit" "$output"
 )
 
 # ── Test: cliff.toml smoke test ──

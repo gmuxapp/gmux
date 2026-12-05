@@ -21,7 +21,9 @@
 #     BREAKING CHANGE:      Breaking   major
 #
 # Refactor, chore, ci, test, style, build, and revert are skipped
-# entirely. See cliff.toml for the full parser rules.
+# entirely. See cliff.toml for the full parser rules. A commit that an
+# unreleased revert undoes is skipped too, so it neither shows up in
+# the bullets nor counts toward the bump (see "Hide reverted commits").
 #
 # Inputs (env):
 #   PROSE         optional release prose (markdown). When empty, the
@@ -130,7 +132,7 @@ fi
 # Prevents the workflow from re-triggering after merging a release PR
 # or after a `chore(release):` follow-up. Release commits are produced
 # by peter-evans/create-pull-request with the exact `release: vX.Y.Z`
-# subject line (and a `(#N)` suffix once rebase-merged).
+# subject line (and a `(#N)` suffix once squash-merged).
 
 head_msg=$(git log -1 --format='%s')
 if [[ "$head_msg" =~ ^release:\ v[0-9] ]]; then
@@ -152,15 +154,130 @@ fi
 # there's at least one commit in a Features, Fixes, Breaking, or
 # Security group.
 
-context=$(git-cliff --unreleased --bump --context)
+# Latest release tag reachable from HEAD, the same boundary git-cliff's
+# --unreleased uses.
+last_tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null) || last_tag=""
+if [[ -n "$last_tag" ]]; then
+  unreleased_range="${last_tag}..HEAD"
+else
+  unreleased_range="HEAD"
+fi
+last_tag="${last_tag:-v0.0.0}"
+
+# ── Hide reverted commits ──
+#
+# cliff.toml skips revert commits, but the commit a revert undoes
+# would still be listed and would still count toward the bump.
+# git-cliff cannot pair a revert with its target, so we find the
+# targets here and pass them to git-cliff as --skip-commit.
+#
+# The repo squash-merges: the PR title becomes the subject (with a
+# "(#M)" suffix) and the PR body becomes the body. A revert is a
+# commit whose subject starts with `revert:` (any scope, optional `!`)
+# or `Revert "` (GitHub's Revert button, git revert). Its targets are
+# exactly:
+#
+#   - the last #N in its subject once its own trailing "(#M)" is
+#     dropped: `revert: x (#544) (#545)`, `Revert "feat: x (#2)" (#3)`
+#   - `Reverts gmuxapp/gmux#N` / `Reverts #N` lines in its body (the
+#     Revert button's PR body)
+#   - the SHA after `This reverts commit` in its body (git's trailer)
+#
+# where #N means the unreleased commit whose subject ends in "(#N)".
+# Other SHAs or PR numbers in the body are prose and are ignored.
+#
+# `Reapply "<orig>"` (git >= 2.43 reverting a revert) undoes its body
+# targets the same way, and its subject's #N names the original, which
+# comes back.
+#
+# Commits are walked newest first and the newest decision about a
+# commit wins: a revert that was itself reverted decides nothing, so
+# a revert of a revert re-lands the original. Targets outside the
+# unreleased range are ignored: reverting an already released commit
+# hides the revert and says nothing in the changelog.
+#
+# Uses no bash 4 features so the script still runs under macOS's bash.
+
+revert_subject_re='^(revert(\([^)]*\))?!?:|Revert ")'
+reapply_subject_re='^Reapply "'
+
+# "sha<TAB>subject" for every unreleased commit, newest first.
+unreleased=$(git log --format='%H%x09%s' "$unreleased_range")
+
+# pr_commits N: unreleased commits whose subject ends in "(#N)".
+pr_commits() {
+  awk -F'\t' -v suffix="(#$1)" '
+    length($2) >= length(suffix) && substr($2, length($2) - length(suffix) + 1) == suffix { print $1 }
+  ' <<<"$unreleased"
+}
+
+# subject_pr SUBJECT: the last #N after dropping the subject's own
+# trailing "(#M)"; empty if there is none.
+subject_pr() {
+  sed -E 's/[[:space:]]*\(#[0-9]+\)$//' <<<"$1" | grep -oE '#[0-9]+' | tail -1 | tr -d '#' || true
+}
+
+# body_targets BODY: unreleased commits the body says are reverted.
+body_targets() {
+  local n tok sha
+  for n in $(grep -oE '^Reverts (gmuxapp/gmux)?#[0-9]+' <<<"$1" | grep -oE '[0-9]+$' || true); do
+    pr_commits "$n"
+  done
+  for tok in $(grep -oE 'This reverts commit [0-9a-f]{7,40}' <<<"$1" | awk '{ print $4 }' || true); do
+    sha=$(git rev-parse --verify --quiet "${tok}^{commit}") || continue
+    if grep -q "^${sha}"$'\t' <<<"$unreleased"; then echo "$sha"; fi
+  done
+}
+
+# reverted_commits: unreleased commits to skip, one SHA per line.
+reverted_commits() {
+  local decided="" sha subject kind body n target hide keep
+  while IFS=$'\t' read -r sha subject; do
+    [[ -n "$sha" ]] || continue
+    if grep -qx "$sha hidden" <<<"$decided"; then continue; fi
+    if [[ "$subject" =~ $revert_subject_re ]]; then kind=revert
+    elif [[ "$subject" =~ $reapply_subject_re ]]; then kind=reapply
+    else continue
+    fi
+    body=$(git log -1 --format=%b "$sha")
+    n=$(subject_pr "$subject")
+    hide=$(body_targets "$body")
+    keep=""
+    if [[ -n "$n" ]]; then
+      if [[ "$kind" == revert ]]; then
+        hide+=$'\n'$(pr_commits "$n")
+      else
+        keep=$(pr_commits "$n")
+      fi
+    fi
+    for target in $keep; do
+      if [[ "$target" != "$sha" ]] && ! grep -q "^$target " <<<"$decided"; then
+        decided+="$target kept"$'\n'
+      fi
+    done
+    for target in $hide; do
+      if [[ "$target" != "$sha" ]] && ! grep -q "^$target " <<<"$decided"; then
+        decided+="$target hidden"$'\n'
+      fi
+    done
+  done <<<"$unreleased"
+  awk '$2 == "hidden" { print $1 }' <<<"$decided"
+}
+
+skip_args=()
+while IFS= read -r sha; do
+  if [[ -n "$sha" ]]; then
+    echo "Skipping reverted commit: $(git log -1 --format='%h %s' "$sha")" >&2
+    skip_args+=(--skip-commit "$sha")
+  fi
+done < <(reverted_commits)
+
+context=$(git-cliff --unreleased --bump --context ${skip_args[@]+"${skip_args[@]}"})
 releasable_count=$(echo "$context" | jq '
   if length == 0 then 0
   else [.[0].commits[] | select(.group | test("Features|Fixes|Breaking|Security"))] | length
   end
 ')
-
-last_tag=$(git tag -l 'v*' | sort -V | tail -1)
-last_tag="${last_tag:-v0.0.0}"
 
 if [[ "${releasable_count:-0}" -eq 0 ]]; then
   echo "No releasable commits since ${last_tag}." >&2
