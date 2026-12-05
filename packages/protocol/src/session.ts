@@ -15,7 +15,7 @@ export const SessionSchema = z.object({
   command: z.array(z.string()).optional(),
   cwd: z.string().optional(),
   workspace_root: z.string().optional(),
-  remotes: z.record(z.string()).optional(),
+  remotes: z.record(z.string(), z.string()).optional(),
   adapter: z.string().default('shell'),
   // Drive mode (ADR 0033): how gmux hosts this harness. Absent on the
   // wire means terminal (the pre-mode shape); 'acp' sessions have no PTY
