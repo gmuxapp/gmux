@@ -39,7 +39,11 @@ Commit prefixes determine release behavior:
 - `feat!: ...` / `fix!: ...` / `security!: ...` / `BREAKING CHANGE:` footer → major version bump, **Breaking** section
 - `docs: ...` → **Docs** section, no bump on its own (appears in the next release if one is triggered)
 - Everything else (`ci:`, `refactor:`, `chore:`, `test:`, `style:`, `build:`, `revert:`) → skipped entirely
-- A commit undone by an unreleased revert is skipped too: no bullet, no bump. A revert is a commit whose subject starts with `revert:` or `Revert "`. Its target is the `(#N)` it names in its subject (`revert: <what> (#N)`, or GitHub's Revert button: `Revert "feat: x (#N)"`), a `Reverts gmuxapp/gmux#N` line in its body (the Revert button writes one into the PR body, which squash merging keeps), or a `This reverts commit <sha>` line. Other SHAs and PR numbers in the body are ignored. A revert of a revert, or git's `Reapply "…"`, re-lands the original. Reverting a commit from an earlier release says nothing in the changelog.
+- A commit undone by an unreleased revert is skipped too: no bullet, no bump. A revert is a commit whose subject starts with `revert:`, `Revert "` or `Reapply "`. Its targets ("#N" = the unreleased commit whose subject ends in `(#N)`):
+  - If the body names any, only those: every #N on lines that hold nothing but `Reverts` and refs (`Reverts gmuxapp/gmux#N`, which GitHub's Revert button writes into the PR body and squash merging keeps; `Reverts #4 and #5`), and the SHA after `This reverts commit`.
+  - Otherwise the `(#K)` ending the subject once the revert's own `(#M)` is dropped: `revert: <title> (#K) (#M)`. A `#N` anywhere else in the subject or body is prose and is ignored. The button's own title, `Revert "<title>" (#M)`, names nothing.
+
+  When in doubt nothing is hidden. Reverting a revert (with the button, or git's `Reapply "…"`) re-lands the original; reverting that again hides it again. Reverting a commit from an earlier release says nothing in the changelog. See AGENTS.md for how to title a revert PR.
 
 Scopes are optional but encouraged for monorepo areas. Use `feat(peering): ...`, `fix(web): ...`, `docs(cli): ...`, etc. The scope appears as a bold tag in the changelog bullet: `- **(peering)** reconnect after system sleep`. Unscoped commits render without the tag.
 

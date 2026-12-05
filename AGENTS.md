@@ -50,10 +50,13 @@ commit whose subject is the PR title. Rules that follow from this:
   becomes its body. Commits on the branch must still be conventional
   (CI checks them), but only the title reaches the changelog. Use
   `jj describe` to fix up commit messages.
-- **Reverts**: title a revert PR `revert: <original title>` (it lands
-  as `revert: <original title> (#M)`), or keep the
-  `Reverts gmuxapp/gmux#N` line GitHub's Revert button writes. The
-  release pipeline then leaves the reverted PR out of the changelog.
+- **Reverts**: title a revert PR `revert: <original title> (#N)`,
+  where #N is the PR being reverted, **and** keep a
+  `Reverts gmuxapp/gmux#N` line in the body. The body line is the
+  unambiguous form, so always include it, especially when reverting a
+  revert. The release pipeline then leaves #N out of the changelog. GitHub's
+  Revert button writes the body line, but its `Revert "…"` title fails
+  the PR title check: retitle it to `revert: <original title> (#N)`.
 - **Prose highlights for a release** live in the open `release/next`
   PR body, between the `<!-- prose-start -->` and `<!-- prose-end -->`
   markers. The PR body is the single source of truth: edit it
