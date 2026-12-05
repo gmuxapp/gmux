@@ -56,8 +56,18 @@ already inside a gmux session:
 A session started from inside another gmux session records that session as
 its parent. Under an agent (pi, Claude, Codex) it joins the agent's family:
 it is grouped under the agent and closing the agent closes it too. Started from
-a shell or any other non-agent session, it is a root of its own and outlives
-that shell: exiting, killing, or closing the shell leaves it running.
+a shell or any other non-agent session, it is a root of its own, outside the
+shell's family. Whether it outlives the shell depends on how it runs:
+
+- **Detached** (`gmux -d`, or the auto-detach row above, which is what a
+  plain `gmux -- pi` typed at a gmux shell prompt does): its own background
+  process. Exiting, killing, or closing the shell leaves it running.
+- **Interactive** (the first row): closing the terminal detaches it and it
+  keeps running headless.
+- **Headless foreground** (the last row, e.g. `gmux -- make | tail`): an
+  ordinary job of the shell that started it, like the command it wraps. It
+  ends when that shell's terminal hangs up, which is what exiting, killing,
+  or closing the shell does. Use `gmux -d` for work that must outlive it.
 
 Empty harness pipes and `/dev/null` remain valid headless stdin sources. To
 explicitly discard inherited input, redirect `</dev/null`; a prefilled pipe or

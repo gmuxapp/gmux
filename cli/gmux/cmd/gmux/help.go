@@ -242,7 +242,8 @@ reparenting it under its former parent.
 
   gmux reparent <id> <parent-id>
 
-Changes family grouping, budget ownership, and recursive dismissal. Both
+Changes family grouping, budget ownership, and recursive dismissal; grouping
+and recursive dismissal apply when the new parent is an agent session. Both
 sessions must be owned by the same daemon — both local, or both on the same
 peer (id@peer); a family cannot span hosts. Self-parenting and cycles are
 refused. Use 'gmux promote <id>' to make the session a root again.

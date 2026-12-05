@@ -89,7 +89,7 @@ This file defines current v2 terminology. Historical ADRs may use superseded `st
 - A Session ID is durable identity; a session slug is mutable presentation.
 - Project placement and order use full Session IDs, including `id@peer` for Local-peer placements.
 - Network peers own their project stamps; viewers never rematch those sessions into local owned projects.
-- The **parent** or **family edge** (`parent_session_id`) is the current behavioral parent; promotion severs it and reparenting replaces it.
+- The **parent edge** (`parent_session_id`) is the current behavioral parent; it is a **family edge** when the parent is a semantic agent; promotion severs it and reparenting replaces it.
 - The **launch parent** (`launched_from_session_id`) is immutable provenance and drives nothing automatically; the web may suggest it as a safe Return to family target.
 - Dismissing a parent recursively dismisses its family descendants (reached through semantic-agent parents only) but does not hard-delete their rows.
 - Permanently removing a parent clears surviving direct children's parent IDs; it does not delete otherwise resumable descendants.
