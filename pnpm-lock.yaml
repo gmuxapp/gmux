@@ -46,7 +46,7 @@ importers:
         version: link:../../packages/scroll-anchor
       '@preact/signals':
         specifier: ^2.11.4
-        version: 2.11.4(preact@10.29.8)
+        version: 2.11.4(preact@11.3.0)
       '@xterm/addon-fit':
         specifier: 0.12.0-beta.288
         version: 0.12.0-beta.288(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84)
@@ -66,18 +66,18 @@ importers:
         specifier: github:gmuxapp/xterm.js#v6.1.0-beta.288-gmux.6
         version: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84
       preact:
-        specifier: ^10.29.8
-        version: 10.29.8(preact-render-to-string@6.6.6)
+        specifier: ^11.3.0
+        version: 11.3.0(preact-render-to-string@6.8.3)
       preact-iso:
         specifier: ^2.12.2
-        version: 2.12.2(preact-render-to-string@6.6.6)(preact@10.29.8)
+        version: 2.12.2(preact-render-to-string@6.8.3)(preact@11.3.0)
       valibot:
         specifier: ^1.6.0
         version: 1.6.0(typescript@5.9.3)
     devDependencies:
       '@preact/preset-vite':
         specifier: ^2.10.6
-        version: 2.10.6(@babel/core@7.29.0)(preact@10.29.8)(rollup@4.70.0)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.27.7)(tsx@4.21.0)(yaml@2.9.1))
+        version: 2.10.6(@babel/core@7.29.0)(preact@11.3.0)(rollup@4.70.0)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.27.7)(tsx@4.21.0)(yaml@2.9.1))
       '@types/node':
         specifier: ^22.20.7
         version: 22.20.7
@@ -2743,15 +2743,15 @@ packages:
       preact: '>=10 || >= 11.0.0-0'
       preact-render-to-string: '>=6.4.0'
 
-  preact-render-to-string@6.6.6:
-    resolution: {integrity: sha512-EfqZJytnjJldV+YaaqhthU2oXsEf5e+6rDv957p+zxAvNfFLQOPfvBOTncscQ+akzu6Wrl7s3Pa0LjUQmWJsGQ==}
+  preact-render-to-string@6.8.3:
+    resolution: {integrity: sha512-yg04edGH7f5yfBUV4uyL2brzPB3e26AimLO5WNfUtwoCv8LBJ7Z+dElG8P5v+o8UqMUM6kZhnn4I/HEXNyP0ZQ==}
     peerDependencies:
       preact: '>=10 || >= 11.0.0-0'
 
-  preact@10.29.8:
-    resolution: {integrity: sha512-ej2aVZ+vZ8WO7tvlQWRM9N63A0KzF9q4mWJfDUHgYaIofWY9hu74QdnQrjoPMmZi2/nZ5gN0bJCQF49xQqx09Q==}
+  preact@11.3.0:
+    resolution: {integrity: sha512-wVrk8JgYg6prRFvdGssPI+ZDFNKc5sAlihtovQ/9ZiLYgqctQMGCzlXuPUeYuAO7WwjTPLhvsrD+xMrHZqdKfg==}
     peerDependencies:
-      preact-render-to-string: '>=5'
+      preact-render-to-string: '>=6.7.0'
     peerDependenciesMeta:
       preact-render-to-string:
         optional: true
@@ -4152,12 +4152,12 @@ snapshots:
     dependencies:
       playwright: 1.65.2
 
-  '@preact/preset-vite@2.10.6(@babel/core@7.29.0)(preact@10.29.8)(rollup@4.70.0)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.27.7)(tsx@4.21.0)(yaml@2.9.1))':
+  '@preact/preset-vite@2.10.6(@babel/core@7.29.0)(preact@11.3.0)(rollup@4.70.0)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.27.7)(tsx@4.21.0)(yaml@2.9.1))':
     dependencies:
       '@babel/core': 7.29.0
       '@babel/plugin-transform-react-jsx': 7.28.6(@babel/core@7.29.0)
       '@babel/plugin-transform-react-jsx-development': 7.27.1(@babel/core@7.29.0)
-      '@prefresh/vite': 2.4.12(preact@10.29.8)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.27.7)(tsx@4.21.0)(yaml@2.9.1))
+      '@prefresh/vite': 2.4.12(preact@11.3.0)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.27.7)(tsx@4.21.0)(yaml@2.9.1))
       '@rollup/pluginutils': 5.3.0(rollup@4.70.0)
       babel-plugin-transform-hook-names: 1.0.2(@babel/core@7.29.0)
       debug: 4.4.3
@@ -4173,27 +4173,27 @@ snapshots:
 
   '@preact/signals-core@1.14.5': {}
 
-  '@preact/signals@2.11.4(preact@10.29.8)':
+  '@preact/signals@2.11.4(preact@11.3.0)':
     dependencies:
       '@preact/signals-core': 1.14.5
-      preact: 10.29.8(preact-render-to-string@6.6.6)
+      preact: 11.3.0(preact-render-to-string@6.8.3)
 
   '@prefresh/babel-plugin@0.5.3': {}
 
-  '@prefresh/core@1.5.9(preact@10.29.8)':
+  '@prefresh/core@1.5.9(preact@11.3.0)':
     dependencies:
-      preact: 10.29.8(preact-render-to-string@6.6.6)
+      preact: 11.3.0(preact-render-to-string@6.8.3)
 
   '@prefresh/utils@1.2.1': {}
 
-  '@prefresh/vite@2.4.12(preact@10.29.8)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.27.7)(tsx@4.21.0)(yaml@2.9.1))':
+  '@prefresh/vite@2.4.12(preact@11.3.0)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.27.7)(tsx@4.21.0)(yaml@2.9.1))':
     dependencies:
       '@babel/core': 7.29.0
       '@prefresh/babel-plugin': 0.5.3
-      '@prefresh/core': 1.5.9(preact@10.29.8)
+      '@prefresh/core': 1.5.9(preact@11.3.0)
       '@prefresh/utils': 1.2.1
       '@rollup/pluginutils': 4.2.1
-      preact: 10.29.8(preact-render-to-string@6.6.6)
+      preact: 11.3.0(preact-render-to-string@6.8.3)
       vite: 8.4.1(@types/node@22.20.7)(esbuild@0.27.7)(tsx@4.21.0)(yaml@2.9.1)
     transitivePeerDependencies:
       - supports-color
@@ -6436,18 +6436,18 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.3.0
 
-  preact-iso@2.12.2(preact-render-to-string@6.6.6)(preact@10.29.8):
+  preact-iso@2.12.2(preact-render-to-string@6.8.3)(preact@11.3.0):
     dependencies:
-      preact: 10.29.8(preact-render-to-string@6.6.6)
-      preact-render-to-string: 6.6.6(preact@10.29.8)
+      preact: 11.3.0(preact-render-to-string@6.8.3)
+      preact-render-to-string: 6.8.3(preact@11.3.0)
 
-  preact-render-to-string@6.6.6(preact@10.29.8):
+  preact-render-to-string@6.8.3(preact@11.3.0):
     dependencies:
-      preact: 10.29.8(preact-render-to-string@6.6.6)
+      preact: 11.3.0(preact-render-to-string@6.8.3)
 
-  preact@10.29.8(preact-render-to-string@6.6.6):
+  preact@11.3.0(preact-render-to-string@6.8.3):
     optionalDependencies:
-      preact-render-to-string: 6.6.6(preact@10.29.8)
+      preact-render-to-string: 6.8.3(preact@11.3.0)
 
   prismjs@1.30.0: {}
 
