@@ -145,12 +145,14 @@ func (c *Coordinator) ReapOrphans(ctx context.Context, endpoints []string, stepB
 		// check-then-act one instruction closer to the kill.
 		reapCtx, cancelReap := step()
 		err = c.control.Reap(reapCtx, endpoint, meta.Incarnation)
-		outcomeUnknown := err != nil && reapCtx.Err() != nil
+		// Out of time, whether ours, the caller's or the transport's own
+		// (the reap client carries a timeout of its own): the request may
+		// have been delivered and acted on.
+		outcomeUnknown := err != nil && (reapCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded))
 		cancelReap()
 		switch {
 		case outcomeUnknown:
-			// Out of time (or shutting down) with the request possibly
-			// delivered. Not an error; the next pass re-checks.
+			// Not an error; the next pass re-checks.
 			release()
 			continue
 		case errors.Is(err, ErrReapUnsupported):

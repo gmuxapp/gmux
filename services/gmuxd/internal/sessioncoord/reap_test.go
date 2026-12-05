@@ -3,8 +3,10 @@ package sessioncoord
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gmuxapp/gmux/services/gmuxd/internal/centralstore"
 )
@@ -160,5 +162,64 @@ func TestReapOrphansPreconditions(t *testing.T) {
 	coord = New(nil, &multiClient{}, newFakeDurable(0), nil, nil, WithRunnerControl(&fakeControl{}))
 	if _, err := coord.ReapOrphans(context.Background(), nil, 0); !errors.Is(err, ErrConvergencePending) {
 		t.Fatalf("open barrier: %v", err)
+	}
+}
+
+// A reap that runs out of time may have been delivered and acted on: its
+// outcome is unknown. That is not an error, and the endpoint is not counted
+// as reaped. The next pass re-probes and finds the runner gone or reaps it
+// again. Both ways of running out of time count: the step budget, and the
+// transport's own client timeout (which wraps context.DeadlineExceeded and
+// fires while the step budget still has time left).
+func TestReapOrphansTreatsAReapTimeoutAsAnUnknownOutcome(t *testing.T) {
+	id := sid(1)
+	for _, tc := range []struct {
+		name    string
+		reapErr error
+	}{
+		{"transport client timeout", fmt.Errorf(`Post "http://unix/reap": %w (Client.Timeout exceeded while awaiting headers)`, context.DeadlineExceeded)},
+		{"caller deadline", context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &multiClient{metas: map[string]RunnerMeta{
+				"ep-orphan": {Registration: centralstore.RunnerRegistration{ID: id, Adapter: "pi", Alive: true}, Incarnation: "incarnation-" + string(id)},
+			}}
+			control := &fakeControl{reapErr: tc.reapErr}
+			errSink := &fakeErrorSink{}
+			coord := New(nil, client, newFakeDurable(0), &fakeDirtySink{}, errSink, WithRunnerControl(control))
+			closeBarrier(t, coord)
+			installLive(coord, id, "ep-winner")
+
+			reaped, err := coord.ReapOrphans(context.Background(), []string{"ep-orphan"}, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(reaped) != 0 {
+				t.Fatalf("reaped=%v; an unknown outcome must not count as reaped", reaped)
+			}
+			if errSink.count() != 0 {
+				t.Fatalf("an unknown reap outcome was reported as an error: %v", errSink.last())
+			}
+			coord.mu.Lock()
+			_, held := coord.ops[id]
+			coord.mu.Unlock()
+			if held {
+				t.Fatal("the reap claim was not released")
+			}
+		})
+	}
+	// Any other failure is still an error.
+	client := &multiClient{metas: map[string]RunnerMeta{
+		"ep-orphan": {Registration: centralstore.RunnerRegistration{ID: id, Adapter: "pi", Alive: true}, Incarnation: "incarnation-" + string(id)},
+	}}
+	errSink := &fakeErrorSink{}
+	coord := New(nil, client, newFakeDurable(0), &fakeDirtySink{}, errSink, WithRunnerControl(&fakeControl{reapErr: errors.New("runner /reap: 500 Internal Server Error")}))
+	closeBarrier(t, coord)
+	installLive(coord, id, "ep-winner")
+	if _, err := coord.ReapOrphans(context.Background(), []string{"ep-orphan"}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if errSink.count() != 1 {
+		t.Fatalf("a failed reap was not reported (errors=%d)", errSink.count())
 	}
 }
