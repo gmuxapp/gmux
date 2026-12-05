@@ -95,13 +95,13 @@ func TestNestedLaunchOutlivesDismissedShell(t *testing.T) {
 
 	// Close the shell the way the web UI's close button does.
 	dismiss(t, e, shellID)
-	if _, visible := findSession(t, e, shellID); visible {
+	if _, visible := lookupSession(t, e, shellID); visible {
 		t.Fatal("dismissed shell is still listed")
 	}
 	// The dismiss request stops its subtree synchronously before answering;
 	// the grace only gives a wrongly stopped runner time to be reported.
 	time.Sleep(500 * time.Millisecond)
-	child, visible := findSession(t, e, shellChild["id"].(string))
+	child, visible := lookupSession(t, e, shellChild["id"].(string))
 	if !visible || child["alive"] != true {
 		t.Fatalf("session launched from the shell did not survive closing it: visible=%v row=%#v", visible, child)
 	}
@@ -115,7 +115,7 @@ func TestNestedLaunchOutlivesDismissedShell(t *testing.T) {
 	// Positive control: an agent's children are its visible family, and
 	// closing the agent still stops and hides them.
 	dismiss(t, e, agentID)
-	if _, visible := findSession(t, e, agentChild["id"].(string)); visible {
+	if _, visible := lookupSession(t, e, agentChild["id"].(string)); visible {
 		t.Fatal("family child of a dismissed agent is still listed")
 	}
 	waitFor(t, "agent family child stopped", func() bool { return !processAlive(agentChildPID) })
@@ -218,16 +218,6 @@ func waitForNestedChild(t *testing.T, e *prodEnv, parentID, marker string) map[s
 		return false
 	})
 	return child
-}
-
-func findSession(t *testing.T, e *prodEnv, id string) (map[string]any, bool) {
-	t.Helper()
-	for _, s := range sessions(t, e) {
-		if s["id"] == id {
-			return s, true
-		}
-	}
-	return nil, false
 }
 
 func sessionPID(t *testing.T, s map[string]any) int {
