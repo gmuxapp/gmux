@@ -1644,7 +1644,7 @@ packages:
       '@xterm/xterm': ^6.1.0-beta.340
 
   '@xterm/addon-image@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e#path:addons/addon-image':
-    resolution: {gitHosted: true, integrity: sha512-4iO5PHVWjjaJK68g1EkhvPhMGZbZGf+DDVkPTH9zVpcvHDV6ylhHskifomolxdLqxUAwS38Qh7KNtYRU/eNbvQ==, tarball: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e}
+    resolution: {gitHosted: true, path: addons/addon-image, integrity: sha512-4iO5PHVWjjaJK68g1EkhvPhMGZbZGf+DDVkPTH9zVpcvHDV6ylhHskifomolxdLqxUAwS38Qh7KNtYRU/eNbvQ==, tarball: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e}
     version: 0.9.0
 
   '@xterm/addon-search@0.17.0-beta.334':
