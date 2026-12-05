@@ -269,7 +269,7 @@ export function promotionAction(
   // One family, one daemon: the launch parent must be owned by the same host
   // as the session. (For a peer session both sides carry the same `peer`
   // label, since the projection namespaces provenance with the parent edge.)
-  if (!parent || parent.semantic_agent !== true
+  if (parent?.semantic_agent !== true
     || (parent.peer ?? '') !== (session.peer ?? '')) return null
 
   // Test the projection produced by reparenting to the launch parent. This
