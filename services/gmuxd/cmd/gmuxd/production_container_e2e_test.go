@@ -95,14 +95,28 @@ func (e *prodEnv) socket() string   { return filepath.Join(e.state, "gmux", "gmu
 func (e *prodEnv) stateDir() string { return filepath.Join(e.state, "gmux") }
 
 type daemonProc struct {
-	cmd  *exec.Cmd
-	done chan error
+	cmd *exec.Cmd
+	// done is closed once Wait has returned; err is its result. A closed
+	// channel lets kill, stopDaemon and the test cleanup all join the same
+	// process without consuming a one-shot value from each other.
+	done chan struct{}
+	err  error
 	log  *bytes.Buffer
 }
 
+// startDaemon starts gmuxd and returns once it has finished startup recovery.
+//
+// Answering /v1/health is not that point: the control plane binds while
+// startup convergence is still registering surviving runners (#521), so until
+// session_recovery reports "ready" a still-alive runner's row reads alive=false
+// and the convergence sweep has not yet stamped vanished runners dead. Note
+// that "ready" covers recovery candidates only (rows alive when the previous
+// daemon stopped). A runner the store has never seen is discovered by the
+// same pass but is not waited for, so scenarios wait for such runners with
+// waitAlive.
 func startDaemon(t *testing.T, bin string, e *prodEnv) *daemonProc {
 	t.Helper()
-	d := &daemonProc{done: make(chan error, 1), log: new(bytes.Buffer)}
+	d := &daemonProc{done: make(chan struct{}), log: new(bytes.Buffer)}
 	d.cmd = exec.Command(bin, "run")
 	d.cmd.Env = e.vars()
 	d.cmd.Stdout = d.log
@@ -110,22 +124,53 @@ func startDaemon(t *testing.T, bin string, e *prodEnv) *daemonProc {
 	if err := d.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go func() { d.done <- d.cmd.Wait() }()
+	go func() { d.err = d.cmd.Wait(); close(d.done) }()
+	// A scenario that fails part-way must not leave its daemon running.
+	t.Cleanup(d.kill)
 	deadline := time.Now().Add(15 * time.Second)
+	status := "unreachable"
 	for time.Now().Before(deadline) {
-		if unixipc.Healthy(e.socket()) {
-			return d
-		}
 		select {
-		case err := <-d.done:
-			t.Fatalf("daemon exited before ready: %v\n%s", err, d.log.String())
+		case <-d.done:
+			t.Fatalf("daemon exited before ready: %v\n%s", d.err, d.log.String())
 		default:
+		}
+		status = recoveryStatus(e)
+		switch status {
+		case "ready":
+			return d
+		case "degraded":
+			t.Fatalf("daemon startup recovery degraded\n%s", d.log.String())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	d.kill()
-	t.Fatalf("daemon not ready: %s", d.log.String())
+	t.Fatalf("daemon not ready (session_recovery %s): %s", status, d.log.String())
 	return nil
+}
+
+// recoveryStatus reads session_recovery.status from /v1/health, or describes
+// why it could not.
+func recoveryStatus(e *prodEnv) string {
+	resp, err := unixipc.Client(e.socket()).Get("http://localhost/v1/health")
+	if err != nil {
+		return "unreachable"
+	}
+	defer resp.Body.Close()
+	var health struct {
+		Data struct {
+			SessionRecovery *struct {
+				Status string `json:"status"`
+			} `json:"session_recovery"`
+		} `json:"data"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&health) != nil {
+		return fmt.Sprintf("unreadable (HTTP %d)", resp.StatusCode)
+	}
+	if health.Data.SessionRecovery == nil {
+		return "absent"
+	}
+	return health.Data.SessionRecovery.Status
 }
 func (d *daemonProc) kill() {
 	if d != nil && d.cmd != nil && d.cmd.Process != nil {
@@ -236,13 +281,36 @@ func sessions(t *testing.T, e *prodEnv) []map[string]any {
 }
 func session(t *testing.T, e *prodEnv, id string) map[string]any {
 	t.Helper()
-	for _, s := range sessions(t, e) {
-		if s["id"] == id {
-			return s
-		}
+	if s, ok := lookupSession(t, e, id); ok {
+		return s
 	}
 	t.Fatalf("missing session %s", id)
 	return nil
+}
+
+// lookupSession is session without the assertion, for wait predicates: a
+// runner the daemon has not registered yet is absent, not an error.
+func lookupSession(t *testing.T, e *prodEnv, id string) (map[string]any, bool) {
+	t.Helper()
+	for _, s := range sessions(t, e) {
+		if s["id"] == id {
+			return s, true
+		}
+	}
+	return nil, false
+}
+
+// waitAlive waits until the daemon has registered each runner. Discovery of a
+// runner the store has never seen is asynchronous to daemon startup (see
+// startDaemon), so scenarios must not assume it has happened yet.
+func waitAlive(t *testing.T, e *prodEnv, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		waitFor(t, "runner "+id+" registered", func() bool {
+			s, ok := lookupSession(t, e, id)
+			return ok && s["alive"] == true
+		})
+	}
 }
 func waitFor(t *testing.T, why string, fn func() bool) {
 	t.Helper()
@@ -370,6 +438,7 @@ func scenarioUnreadRestart(t *testing.T, bin string) {
 	r := startProdRunner(t, e, "1ol7x25m", true)
 	defer r.close()
 	d := startDaemon(t, bin, e)
+	waitAlive(t, e, r.id)
 	r.exit(true)
 	waitFor(t, "dead unread", func() bool { s := session(t, e, r.id); return s["alive"] == false && s["unread"] == true })
 	// Selection/focus reports suppress delivery only. The web interaction
@@ -515,6 +584,7 @@ func scenarioDeathBarrier(t *testing.T, bin string) {
 	e := newProdEnv(t)
 	r := startProdRunner(t, e, "13v0tldw", true)
 	d := startDaemon(t, bin, e)
+	waitAlive(t, e, r.id)
 	if s := session(t, e, r.id); s["terminal_cols"] != float64(93) || s["terminal_rows"] != float64(31) {
 		t.Fatalf("initial dimensions=%v", s)
 	}
@@ -789,6 +859,7 @@ func scenarioRouteCrashConsistency(t *testing.T, bin string) {
 		defer r.close()
 	}
 	d := startDaemon(t, bin, e)
+	waitAlive(t, e, runners[0].id, runners[1].id, runners[2].id)
 	old := fmt.Sprintf(`{"version":4,"items":[{"slug":"old","match":[{"path":%q}],"sessions":[%q,%q,%q]}]}`, e.home, runners[0].id, runners[1].id, runners[2].id)
 	newState := fmt.Sprintf(`{"version":4,"items":[{"slug":"new","match":[{"path":%q}],"sessions":[%q,%q,%q]}]}`, e.home, runners[2].id, runners[1].id, runners[0].id)
 	request(t, e, http.MethodPut, "/v1/projects", old)
@@ -906,7 +977,7 @@ func scenarioAdminStress(t *testing.T, bin string) {
 	for i := 0; i < cycles; i++ {
 		r := startProdRunner(t, e, fmt.Sprintf("%08d", i), true)
 		d = startDaemon(t, bin, e)
-		waitFor(t, "stress runner live", func() bool { return session(t, e, r.id)["alive"] == true })
+		waitAlive(t, e, r.id)
 		r.exit(true)
 		waitFor(t, "stress runner dead", func() bool { return session(t, e, r.id)["alive"] == false })
 		consumeResult(t, e, r.id)
