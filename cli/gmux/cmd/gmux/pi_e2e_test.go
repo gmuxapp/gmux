@@ -41,18 +41,6 @@ func TestPiCommandsWithExtensionInjected(t *testing.T) {
 	pi := adapters.NewPi()
 	version := regexp.MustCompile(`\d+\.\d+\.\d+`)
 
-	// reachedModel reports whether pi got past arg parsing and tried to start
-	// the agent loop without a model — pi then prints a runtime "/login" hint.
-	// We match that distinctive runtime instruction rather than "provider" or
-	// "api key", which also appear in `--help`'s static provider list. Its
-	// presence means the agent loop started; its absence (for a subcommand or
-	// info flag) means the command ran without touching the model — the signal
-	// that distinguishes "ran the subcommand" from "demoted it to a prompt".
-	reachedModel := func(out string) bool {
-		l := strings.ToLower(out)
-		return strings.Contains(l, "/login") || strings.Contains(l, "log into a provider")
-	}
-
 	cases := []struct {
 		name string
 		// user is what the user typed after `gmux --` (args[0] == "pi").
@@ -64,11 +52,16 @@ func TestPiCommandsWithExtensionInjected(t *testing.T) {
 		// agentLaunch marks a real session launch: it should reach the model
 		// stage (no model → fails there), proving the whole arg chain parsed.
 		agentLaunch bool
+		// requires, if set, must appear in `pi --help`; the case is skipped on
+		// an older pi that predates the feature.
+		requires string
 	}{
 		{name: "version", user: []string{"pi", "--version"}, wantPassthrough: true, wantContains: ""},
 		{name: "help", user: []string{"pi", "--help"}, wantPassthrough: true, wantContains: "Usage:"},
 		{name: "update help", user: []string{"pi", "update", "--help"}, wantPassthrough: true, wantContains: "update [source"},
 		{name: "list subcommand", user: []string{"pi", "list"}, wantPassthrough: true, wantContains: "package"},
+		// pi >= 1.7 takes --agent-dir out before recognizing the subcommand.
+		{name: "list with --agent-dir", user: []string{"pi", "--agent-dir", t.TempDir(), "list"}, wantPassthrough: true, wantContains: "package", requires: "--agent-dir"},
 		// Session-form invocations that gmux extends with -e. The info flags
 		// short-circuit even with -e present, so they parse cleanly and never
 		// reach the model — the cleanest proof that injection is harmless.
@@ -76,8 +69,12 @@ func TestPiCommandsWithExtensionInjected(t *testing.T) {
 		{name: "agent launch with -e", user: []string{"pi", "-p", "ping"}, wantPassthrough: false, agentLaunch: true},
 	}
 
+	help, _ := runPi(t, []string{"pi", "--help"})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.requires != "" && !strings.Contains(help, tc.requires) {
+				t.Skipf("installed pi predates %s", tc.requires)
+			}
 			// Mirror run.go's launch decision exactly.
 			if got := pi.IsPassthrough(tc.user); got != tc.wantPassthrough {
 				t.Fatalf("IsPassthrough(%v) = %v, want %v", tc.user, got, tc.wantPassthrough)
@@ -111,13 +108,13 @@ func TestPiCommandsWithExtensionInjected(t *testing.T) {
 			case tc.agentLaunch:
 				// A real launch must reach the model stage (proving -p's prompt
 				// parsed and the agent loop started), not die in arg parsing.
-				if !reachedModel(out) {
+				if !piReachedModel(out) {
 					t.Errorf("agent launch %v did not reach the model stage; output:\n%s", argv, out)
 				}
 			case tc.wantPassthrough:
 				// A passthrough command must run without touching the model.
 				// If it had been demoted to a prompt, it would reach the model.
-				if reachedModel(out) {
+				if piReachedModel(out) {
 					t.Errorf("passthrough %v reached the model stage (demoted to a prompt?):\n%s", argv, out)
 				}
 			}
@@ -128,6 +125,49 @@ func TestPiCommandsWithExtensionInjected(t *testing.T) {
 			}
 		})
 	}
+
+	// Control: the passthrough assertion above is only meaningful if
+	// piReachedModel fires when a subcommand really is demoted. Force the
+	// demotion gmux must avoid (-e spliced in front of `list`) and check the
+	// installed pi's output is recognized as a prompt run.
+	t.Run("demoted subcommand is detected", func(t *testing.T) {
+		argv := pi.ExtendCommand([]string{"pi", "list"}, extPath)
+		out, exit := runPi(t, argv)
+		t.Logf("argv=%v exit=%d\noutput:\n%s", argv, exit, out)
+		if !piReachedModel(out) {
+			t.Errorf("forced demotion %v not recognized as reaching the model stage; piReachedModel can no longer catch a demoted passthrough:\n%s", argv, out)
+		}
+	})
+}
+
+// piStartupNoModelsWarning matches the warning pi >= 1.6 prints at startup
+// for every invocation that builds a session runtime, `--help` included, when
+// no model is configured. It carries the same /login hint as the agent loop's
+// errors, so it must be discounted before looking for that hint.
+var piStartupNoModelsWarning = regexp.MustCompile(`^Warning: No models available\.`)
+
+// piReachedModel reports whether pi got past arg parsing and started the agent
+// loop without a model. Every no-model error the loop raises ("No API key
+// found for the selected model.", "No models available." in print mode, "No
+// model selected.") ends with pi's login guidance, whose "Use /login" line we
+// match; "provider" or "api key" alone would also match `--help`'s static
+// provider list. The startup warning line is skipped: it repeats the hint
+// without a prompt ever running. Presence of the hint means the agent loop
+// started; absence (for a subcommand or info flag) means the command ran
+// without touching the model, which is the signal that distinguishes "ran the
+// subcommand" from "demoted it to a prompt".
+func piReachedModel(out string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if piStartupNoModelsWarning.MatchString(line) {
+			continue
+		}
+		l := strings.ToLower(line)
+		if strings.Contains(l, "/login") || strings.Contains(l, "log into a provider") {
+			return true
+		}
+	}
+	return false
 }
 
 // runPi runs pi with a minimal, isolated environment (fresh HOME, no inherited
@@ -167,4 +207,41 @@ func runPi(t *testing.T, argv []string) (string, int) {
 		t.Fatalf("run pi %v: %v", argv, err)
 	}
 	return string(out), exit
+}
+
+// TestPiReachedModel pins the heuristic against output recorded from real pi
+// runs with no model configured, so it is checked on every `go test` even
+// where pi is not installed.
+func TestPiReachedModel(t *testing.T) {
+	const docs = "  /usr/lib/node_modules/@earendil-works/pi-coding-agent/docs/providers.md\n" +
+		"  /usr/lib/node_modules/@earendil-works/pi-coding-agent/docs/models.md\n"
+	const startupWarning = "Warning: No models available. Use /login to log into a provider via OAuth or API key. See:\n" + docs
+	const noAPIKey = "No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key. See:\n" + docs
+	const help = "pi - AI coding assistant with read, bash, edit, write tools\n\nUsage:\n  pi [options] [--] [@files...] [messages...]\n\n" +
+		"Environment Variables:\n  ANTHROPIC_API_KEY                - Anthropic Claude API key\n"
+
+	cases := []struct {
+		name string
+		out  string
+		want bool
+	}{
+		// pi < 1.6 prints nothing about models for --help.
+		{"help, pi < 1.6", help, false},
+		// pi >= 1.6 prefixes even --help with the no-models startup warning (#551).
+		{"help, pi >= 1.6", startupWarning + help, false},
+		{"warning only (interactive, no prompt)", startupWarning, false},
+		{"subcommand output", "No packages installed.\n", false},
+		{"prompt run, pi < 1.6", noAPIKey, true},
+		{"prompt run, pi >= 1.6", startupWarning + noAPIKey, true},
+		// Print mode with no model at all: the same message as the warning,
+		// but as the run's own error rather than a startup diagnostic.
+		{"print mode without any model", "No models available. Use /login to log into a provider via OAuth or API key. See:\n" + docs, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := piReachedModel(tc.out); got != tc.want {
+				t.Errorf("piReachedModel = %v, want %v for output:\n%s", got, tc.want, tc.out)
+			}
+		})
+	}
 }

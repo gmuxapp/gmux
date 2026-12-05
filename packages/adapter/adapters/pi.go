@@ -30,7 +30,8 @@ var (
 )
 
 // piSubcommands are pi's one-shot CLI verbs (`pi <verb> ...`). pi recognizes
-// these only at argv[1]; anywhere else they're a chat message. This list is
+// these only as the first argument (after any `--agent-dir <dir>`, see
+// piArgsWithoutAgentDir); anywhere else they're a chat message. This list is
 // CORRECTNESS-critical: gmux injects `-e` right after the binary for the
 // session extension, which shoves the verb off argv[1] and demotes it to a
 // prompt — so a verb missing here means `gmux -- pi <verb>` silently starts a
@@ -119,25 +120,55 @@ func (p *Pi) Env(_ adapter.EnvContext) []string { return nil }
 // IsPassthrough reports whether the invocation is a one-shot, non-session pi
 // command rather than an interactive agent session: a subcommand (`pi update`,
 // `pi list`, ...) or an info flag (`pi --help`, `pi --version`). pi recognizes
-// a subcommand only as the token immediately after the binary; info flags
-// short-circuit from anywhere in the top-level args.
+// a subcommand only as its first argument once --agent-dir is taken out (see
+// piArgsWithoutAgentDir); info flags short-circuit from anywhere in the
+// top-level args.
 func (p *Pi) IsPassthrough(args []string) bool {
 	i := piBinaryIndex(args)
 	if i < 0 {
 		return false
 	}
-	if i+1 < len(args) && piSubcommands[args[i+1]] {
+	rest, ok := piArgsWithoutAgentDir(args[i+1:])
+	if !ok {
+		return false
+	}
+	if len(rest) > 0 && piSubcommands[rest[0]] {
 		return true
 	}
-	for _, rest := range args[i+1:] {
-		if rest == "--" {
+	for _, arg := range rest {
+		if arg == "--" {
 			break
 		}
-		if piInfoFlags[rest] {
+		if piInfoFlags[arg] {
 			return true
 		}
 	}
 	return false
+}
+
+// piArgsWithoutAgentDir mirrors the pre-pass pi (>= 1.7) runs before it
+// recognizes subcommands: every `--agent-dir <dir>` pair before `--` is
+// removed, so `pi --agent-dir ~/work list` runs `list`. The token after the
+// flag is always its value, even when it looks like a flag or a verb. ok is
+// false when the value is missing or empty, which pi rejects. Older pi
+// rejects the flag outright, so passing such a command through unchanged is
+// still faithful.
+func piArgsWithoutAgentDir(args []string) (rest []string, ok bool) {
+	rest = make([]string, 0, len(args))
+	for j := 0; j < len(args); j++ {
+		if args[j] == "--" {
+			return append(rest, args[j:]...), true
+		}
+		if args[j] != "--agent-dir" {
+			rest = append(rest, args[j])
+			continue
+		}
+		j++
+		if j >= len(args) || args[j] == "" {
+			return nil, false
+		}
+	}
+	return rest, true
 }
 
 // ExtendCommand splices `-e <extPath>` in right after the pi binary so pi loads
