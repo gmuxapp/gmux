@@ -150,8 +150,9 @@ func (p *Pi) IsPassthrough(args []string) bool {
 // recognizes subcommands: every `--agent-dir <dir>` pair before `--` is
 // removed, so `pi --agent-dir ~/work list` runs `list`. The token after the
 // flag is always its value, even when it looks like a flag or a verb. ok is
-// false when the value is missing or empty, which pi rejects. Older pi rejects the flag
-// outright, so passing such a command through unchanged is still faithful.
+// false when the value is missing or empty, which pi rejects. Older pi
+// rejects the flag outright, so passing such a command through unchanged is
+// still faithful.
 func piArgsWithoutAgentDir(args []string) (rest []string, ok bool) {
 	rest = make([]string, 0, len(args))
 	for j := 0; j < len(args); j++ {
