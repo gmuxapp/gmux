@@ -16,7 +16,8 @@ Hub-and-spoke: each node's SSE stream only includes sessions it **owns** (local 
 
 Every commit on `main` is changelog material: the release pipeline
 (`version.sh` + [git-cliff](https://git-cliff.org/)) reads commit
-messages directly. Rules that follow from this:
+messages directly. PRs are squash-merged, so each PR lands as one
+commit whose subject is the PR title. Rules that follow from this:
 
 - **Every commit is a conventional commit**, not just PR titles. Use
   `feat:`, `fix:`, `docs:`, `perf:`, `security:`, `refactor:`,
@@ -32,8 +33,9 @@ messages directly. Rules that follow from this:
   affect maintainers, not users. Breaking release-scope changes
   (`feat(release)!:`) still surface so consumers of the release
   pipeline know to act.
-- **Write commit messages as user-facing changelog bullets.** The text
-  after `type: ` becomes the bullet verbatim. Lowercase, no trailing
+- **Write PR titles and commit messages as user-facing changelog
+  bullets.** The PR title's text after `type: ` becomes the bullet
+  verbatim. Lowercase, no trailing
   period, imperative mood. Good: `fix: prevent recursive config fetch
   storm`. Bad: `fix: Fixed the config storm issue.`.
 - **Release behavior by type**: `feat` bumps minor, `fix` / `perf` /
@@ -43,10 +45,15 @@ messages directly. Rules that follow from this:
 - **Security fixes** use `security:` (or `security!:` for breaking
   security changes) and appear in their own `### Security` section at
   the top of the release, right after Breaking.
-- **PRs use rebase merge**, not squash. Atomic commits on feature
-  branches land on `main` as-is, so keep them clean before pushing. Use
-  `jj squash` / `jj split` / `jj describe` to fix up WIP commits
-  locally.
+- **PRs are squash-merged.** The PR title becomes the subject of the
+  single commit on `main` (GitHub appends ` (#N)`) and the PR body
+  becomes its body. Commits on the branch must still be conventional
+  (CI checks them), but only the title reaches the changelog. Use
+  `jj describe` to fix up commit messages.
+- **Reverts**: title a revert PR `revert: <original title>` (it lands
+  as `revert: <original title> (#M)`), or keep the
+  `Reverts gmuxapp/gmux#N` line GitHub's Revert button writes. The
+  release pipeline then leaves the reverted PR out of the changelog.
 - **Prose highlights for a release** live in the open `release/next`
   PR body, between the `<!-- prose-start -->` and `<!-- prose-end -->`
   markers. The PR body is the single source of truth: edit it

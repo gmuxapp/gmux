@@ -43,7 +43,7 @@ Commit prefixes determine release behavior:
 
 Scopes are optional but encouraged for monorepo areas. Use `feat(peering): ...`, `fix(web): ...`, `docs(cli): ...`, etc. The scope appears as a bold tag in the changelog bullet: `- **(peering)** reconnect after system sleep`. Unscoped commits render without the tag.
 
-Because we use **rebase merge** (not squash merge), every atomic commit on a feature branch lands on `main` as-is. Each commit must follow conventional commits because they all become changelog material.
+PRs are **squash-merged**: each PR lands on `main` as one commit whose subject is the PR title (GitHub appends ` (#N)`) and whose body is the PR body. The PR title is therefore the changelog bullet. Commits on the PR branch must still be conventional (`pr-title.yml` checks them), but they don't reach `main`.
 
 ### 2. Regen phase (push to main, or release-PR edited)
 
@@ -125,9 +125,9 @@ Two mechanisms prevent infinite workflow loops:
 
 ### Merge strategy
 
-The repo uses **rebase merge** for feature PRs (Settings → General → Pull Requests). This preserves atomic commit history on `main` so git-cliff can read each commit individually. Squash merge would collapse a PR into a single commit and lose the structured history.
+The repo allows only **squash merge** (Settings → General → Pull Requests), with the PR title as the commit subject and the PR body as the commit body. git-cliff sees one commit per PR, so the PR title is the changelog bullet; the `(#N)` suffix GitHub appends becomes the PR link.
 
-The release PR (`release/next`) is also rebase-merged: it lands as a single `release: vX.Y.Z` commit on `main` containing the changelog update.
+The release PR (`release/next`) is squash-merged the same way: it lands as a single `release: vX.Y.Z (#N)` commit on `main` containing the changelog update.
 
 ## Repo settings
 
