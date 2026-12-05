@@ -142,7 +142,10 @@ jobs:
 
   e2e:
     name: E2E (Playwright)
-    runs-on: ubuntu-latest
+    # ubuntu-latest moved to 26.04, which Playwright 1.58 cannot install
+    # browser dependencies for. Pinned until Playwright is bumped to a
+    # release that supports it.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
