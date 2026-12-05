@@ -3,6 +3,9 @@ import preact from '@preact/preset-vite'
 
 const gmuxdPort = process.env.VITE_DEV_PROXY_PORT || '8790'
 
+// Vite 6's default build target ('modules').
+const BROWSER_TARGET = ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14']
+
 export default defineConfig({
   plugins: [preact()],
   define: {
@@ -14,6 +17,15 @@ export default defineConfig({
     // 'dev', which is fine for local dev but would silently break the
     // version-mismatch UX on releases.
     __GMUX_VERSION__: JSON.stringify(process.env.VERSION || 'dev'),
+  },
+  build: {
+    // Vite 7+ raised its default browser floor (chrome111, firefox114,
+    // safari16.4), and the CSS minifier follows it: it dropped the
+    // -webkit-appearance prefixes and the 100vh fallback and rewrote
+    // top/right/bottom/left as inset. Keep Vite 6's old default
+    // ('modules') so the supported browsers do not change silently.
+    target: BROWSER_TARGET,
+    cssTarget: BROWSER_TARGET,
   },
   server: {
     allowedHosts: true,
