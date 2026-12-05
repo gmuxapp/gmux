@@ -24,7 +24,7 @@
     "@xterm/addon-web-links": "0.13.0-beta.288",
     "@xterm/addon-webgl": "0.20.0-beta.287",
     "@xterm/xterm": "github:gmuxapp/xterm.js#v6.1.0-beta.288-gmux.6",
-    "preact": "^10.29.8",
+    "preact": "^11.3.0",
     "preact-iso": "^2.12.2",
     "valibot": "^1.6.0"
   },

@@ -241,7 +241,7 @@ export function LaunchButton({ className, onLaunch, beforeLaunch, cwd, peer }: L
         <div
           ref={menuRef}
           class="launch-inline-menu"
-          style={{ top: menuPos.top, left: menuPos.left }}
+          style={{ top: `${menuPos.top}px`, left: `${menuPos.left}px` }}
         >
           {showTarget && (
             <>
