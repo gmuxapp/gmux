@@ -37,3 +37,6 @@ tests/pi-adapter/pi-adapter
 
 # Agent handoff/scratch docs
 .memory/
+
+# pnpm workspace: npm lockfiles are never used
+package-lock.json
