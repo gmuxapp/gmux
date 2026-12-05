@@ -467,7 +467,7 @@ func abandonedRecoveryCandidate(endpoint string, err error) (centralstore.Sessio
 // StartPostConvergence repairs runtime state before publishing the first
 // subscriber-visible matched pair. Callers create listeners only after return.
 func (b *Bootstrap) StartPostConvergence(ctx context.Context, endpoints []string) error {
-	if _, err := b.Coordinator.ReapOrphans(ctx, endpoints); err != nil {
+	if err := b.reapOrphans(ctx, endpoints); err != nil {
 		return fmt.Errorf("bootstrap initial reap: %w", err)
 	}
 	if err := b.Reconcile(ctx); err != nil {
@@ -485,6 +485,33 @@ func (b *Bootstrap) StartPostConvergence(ctx context.Context, endpoints []string
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// reapOrphans runs the orphan reaper over endpoints one at a time, giving each
+// endpoint's probe and reap its own runner budget.
+//
+// The reaper talks to runners over a transport with no deadline of its own.
+// Without a bound, one runner that accepts a connection and never answers (a
+// SIGSTOPped gmux, say) holds the caller forever. At startup that means no
+// first view, no TCP listener and no triggers, and in the periodic scan no
+// further discovery. A per-endpoint budget, rather than one for the whole
+// pass, also keeps such a runner from starving the endpoints after it. An
+// endpoint that runs out of budget is simply not reaped this pass, the same as
+// an unreachable one: the next discovery pass looks at it again.
+func (b *Bootstrap) reapOrphans(ctx context.Context, endpoints []string) error {
+	runnerBudget, _, _, _ := b.bounds()
+	for _, ep := range endpoints {
+		if ctx.Err() != nil {
+			return nil // shutting down: nothing left to decide this pass
+		}
+		probe, cancel := context.WithTimeout(ctx, runnerBudget)
+		_, err := b.Coordinator.ReapOrphans(probe, []string{ep})
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Reconcile is the common startup/death/deletion/periodic trigger seam.
@@ -554,7 +581,7 @@ func (b *Bootstrap) Scan(ctx context.Context) error {
 	// Endpoints that vanished (reaped, or unlinked by their runner) will never
 	// clear their own diagnostic state, so drop it here.
 	b.diag.retain(eps)
-	if _, err := b.Coordinator.ReapOrphans(ctx, eps); err != nil {
+	if err := b.reapOrphans(ctx, eps); err != nil {
 		if b.cfg.Errors != nil {
 			b.cfg.Errors.Error(ctx, fmt.Errorf("bootstrap periodic reap: %w", err))
 		}
