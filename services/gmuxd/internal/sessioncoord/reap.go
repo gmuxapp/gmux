@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // ReapOrphans terminates exactly one orphan class: a runner process whose
@@ -49,8 +50,20 @@ import (
 // cannot be named is never reaped either, for the same reason: the daemon
 // would have no way to bound the blast radius of being wrong.
 //
+// Each runner call (the Meta probe and the Reap) gets its own stepBudget, or
+// is bounded only by ctx when stepBudget is not positive. The runner
+// transport has no deadline of its own, so a runner that accepts a connection
+// and never answers would otherwise hold the caller indefinitely. Separate
+// budgets keep a slow probe from eating into the reap that follows it.
+//
+// A Reap that runs out of time has an unknown outcome: the runner may have
+// acted on it and be exiting. That is not reported as an error, and the
+// endpoint is not counted as reaped. The next pass probes it again and
+// either finds it gone or reaps it again, which is safe because Reap is
+// conditional on the incarnation.
+//
 // Returns the endpoints that were terminated.
-func (c *Coordinator) ReapOrphans(ctx context.Context, endpoints []string) ([]string, error) {
+func (c *Coordinator) ReapOrphans(ctx context.Context, endpoints []string, stepBudget time.Duration) ([]string, error) {
 	if c.control == nil {
 		return nil, ErrNoRunnerControl
 	}
@@ -62,6 +75,12 @@ func (c *Coordinator) ReapOrphans(ctx context.Context, endpoints []string) ([]st
 	c.mu.Unlock()
 
 	installed := c.registry.InstalledSockets()
+	step := func() (context.Context, context.CancelFunc) {
+		if stepBudget <= 0 {
+			return ctx, func() {}
+		}
+		return context.WithTimeout(ctx, stepBudget)
+	}
 
 	var reaped []string
 	for _, endpoint := range endpoints {
@@ -76,7 +95,9 @@ func (c *Coordinator) ReapOrphans(ctx context.Context, endpoints []string) ([]st
 			// entirely: an unchanged fleet must cost no runner I/O per tick.
 			continue
 		}
-		meta, err := c.runners.Meta(ctx, endpoint)
+		probeCtx, cancelProbe := step()
+		meta, err := c.runners.Meta(probeCtx, endpoint)
+		cancelProbe()
 		if err != nil {
 			continue // unreachable/unknown: discovery's problem, not reaping's
 		}
@@ -122,8 +143,16 @@ func (c *Coordinator) ReapOrphans(ctx context.Context, endpoints []string) ([]st
 		//
 		// Re-stat'ing the pathname here instead would only move the same
 		// check-then-act one instruction closer to the kill.
-		err = c.control.Reap(ctx, endpoint, meta.Incarnation)
+		reapCtx, cancelReap := step()
+		err = c.control.Reap(reapCtx, endpoint, meta.Incarnation)
+		outcomeUnknown := err != nil && reapCtx.Err() != nil
+		cancelReap()
 		switch {
+		case outcomeUnknown:
+			// Out of time (or shutting down) with the request possibly
+			// delivered. Not an error; the next pass re-checks.
+			release()
+			continue
 		case errors.Is(err, ErrReapUnsupported):
 			// The occupant predates conditional reaping and was left alone.
 			// Not an error: discovery converges it the ordinary way.

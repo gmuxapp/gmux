@@ -31,6 +31,9 @@ const (
 	bootstrapConvergeDeadline = 30 * time.Second
 	bootstrapRetryInitial     = time.Second
 	bootstrapRetryMaximum     = 10 * time.Second
+	// runnerProbeWorkers bounds how many runners a discovery pass registers,
+	// and then reaps, at once.
+	runnerProbeWorkers = 8
 )
 
 // daemonStateLock is an advisory ownership claim. Close releases it; the file
@@ -487,31 +490,47 @@ func (b *Bootstrap) StartPostConvergence(ctx context.Context, endpoints []string
 	}
 }
 
-// reapOrphans runs the orphan reaper over endpoints one at a time, giving each
-// endpoint's probe and reap its own runner budget.
+// reapOrphans runs the orphan reaper over endpoints, up to
+// runnerProbeWorkers at a time, one endpoint per call, with every runner call
+// bounded by the runner budget.
 //
 // The reaper talks to runners over a transport with no deadline of its own.
 // Without a bound, one runner that accepts a connection and never answers (a
 // SIGSTOPped gmux, say) holds the caller forever. At startup that means no
 // first view, no TCP listener and no triggers, and in the periodic scan no
-// further discovery. A per-endpoint budget, rather than one for the whole
-// pass, also keeps such a runner from starving the endpoints after it. An
-// endpoint that runs out of budget is simply not reaped this pass, the same as
-// an unreachable one: the next discovery pass looks at it again.
+// further discovery. The bound is per runner call (see ReapOrphans), so a
+// stuck runner costs one budget per call it stalls, and the worker pool keeps
+// up to runnerProbeWorkers stuck runners from adding up. An endpoint that runs
+// out of budget is not reaped this pass, the same as an unreachable one: the
+// next discovery pass looks at it again.
+//
+// Concurrent calls are safe. ReapOrphans keeps no state between endpoints,
+// and the per-session lifecycle claim it takes makes a second caller for the
+// same session skip it this pass rather than race it.
 func (b *Bootstrap) reapOrphans(ctx context.Context, endpoints []string) error {
 	runnerBudget, _, _, _ := b.bounds()
+	sem := make(chan struct{}, runnerProbeWorkers)
+	var wg sync.WaitGroup
+	var errOnce sync.Once
+	var firstErr error
+dispatch:
 	for _, ep := range endpoints {
-		if ctx.Err() != nil {
-			return nil // shutting down: nothing left to decide this pass
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break dispatch // shutting down: nothing left to decide this pass
 		}
-		probe, cancel := context.WithTimeout(ctx, runnerBudget)
-		_, err := b.Coordinator.ReapOrphans(probe, []string{ep})
-		cancel()
-		if err != nil {
-			return err
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if _, err := b.Coordinator.ReapOrphans(ctx, []string{ep}, runnerBudget); err != nil {
+				errOnce.Do(func() { firstErr = err })
+			}
+		}()
 	}
-	return nil
+	wg.Wait()
+	return firstErr
 }
 
 // Reconcile is the common startup/death/deletion/periodic trigger seam.
@@ -553,8 +572,7 @@ func (b *Bootstrap) Scan(ctx context.Context) error {
 	scanCtx, stop := context.WithTimeout(ctx, globalBudget)
 	defer stop()
 	installed := b.installedSockets()
-	workers := 8
-	sem := make(chan struct{}, workers)
+	sem := make(chan struct{}, runnerProbeWorkers)
 	var wg sync.WaitGroup
 	for _, ep := range eps {
 		ep := ep

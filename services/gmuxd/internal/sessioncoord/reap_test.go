@@ -57,7 +57,7 @@ func TestReapOrphansTerminatesSupersededDuplicate(t *testing.T) {
 	coord := reapCoord(t, client, control)
 	installLive(coord, id, "ep-winner") // the resume winner, different endpoint
 
-	reaped, err := coord.ReapOrphans(context.Background(), []string{"ep-orphan"})
+	reaped, err := coord.ReapOrphans(context.Background(), []string{"ep-orphan"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestReapOrphansNeverKillsTheRegisteredEndpointOrUnclaimedRunners(t *testing
 	installLive(coord, registered, "ep-registered")
 
 	reaped, err := coord.ReapOrphans(context.Background(),
-		[]string{"ep-registered", "ep-unclaimed", "ep-anonymous", "ep-unreachable"})
+		[]string{"ep-registered", "ep-unclaimed", "ep-anonymous", "ep-unreachable"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestReapOrphansSkipsClaimedSession(t *testing.T) {
 	coord.ops[id] = &LifecycleClaim{op: "restart"}
 	coord.mu.Unlock()
 
-	reaped, err := coord.ReapOrphans(context.Background(), []string{"ep-orphan"})
+	reaped, err := coord.ReapOrphans(context.Background(), []string{"ep-orphan"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestReapOrphansTerminateFailureIsReportedAndSkipped(t *testing.T) {
 	closeBarrier(t, coord)
 	installLive(coord, id, "ep-winner")
 
-	reaped, err := coord.ReapOrphans(context.Background(), []string{"ep-orphan"})
+	reaped, err := coord.ReapOrphans(context.Background(), []string{"ep-orphan"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,11 +154,11 @@ func TestReapOrphansTerminateFailureIsReportedAndSkipped(t *testing.T) {
 
 func TestReapOrphansPreconditions(t *testing.T) {
 	coord := New(nil, &multiClient{}, newFakeDurable(0), nil, nil)
-	if _, err := coord.ReapOrphans(context.Background(), nil); !errors.Is(err, ErrNoRunnerControl) {
+	if _, err := coord.ReapOrphans(context.Background(), nil, 0); !errors.Is(err, ErrNoRunnerControl) {
 		t.Fatalf("no control: %v", err)
 	}
 	coord = New(nil, &multiClient{}, newFakeDurable(0), nil, nil, WithRunnerControl(&fakeControl{}))
-	if _, err := coord.ReapOrphans(context.Background(), nil); !errors.Is(err, ErrConvergencePending) {
+	if _, err := coord.ReapOrphans(context.Background(), nil, 0); !errors.Is(err, ErrConvergencePending) {
 		t.Fatalf("open barrier: %v", err)
 	}
 }

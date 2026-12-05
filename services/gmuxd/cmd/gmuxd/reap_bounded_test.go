@@ -7,9 +7,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
+	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,10 +57,11 @@ func startWedgedRunner(t *testing.T, path string) string {
 func TestOrphanReapingIsBoundedPerRunner(t *testing.T) {
 	const (
 		session = centralstore.SessionID("172idosy")
-		budget  = 500 * time.Millisecond
-		// Generous next to the budget: the fixed code finishes in roughly
-		// one budget per wedged endpoint. The unbounded code never finishes
-		// and fails here instead of hanging the test binary.
+		budget  = time.Second
+		// Generous next to the budget: the fixed code finishes every pass in
+		// at most two budgets (one stalled registration, one stalled reap
+		// step). The unbounded code never finishes and fails here instead of
+		// hanging the test binary.
 		guard = 10 * time.Second
 	)
 	dir := reapSocketDir(t)
@@ -107,17 +112,40 @@ func TestOrphanReapingIsBoundedPerRunner(t *testing.T) {
 		t.Fatalf("expected one installed generation for %s, got %+v", session, snap)
 	}
 
-	// A slow but valid orphan: a second runner claiming the installed
-	// session, whose /meta answer is held for well under the budget. It must
-	// still be classified and reaped, after the wedged endpoint.
-	slowOrphan := func(name string) *protocolRunner {
+	// An orphan is a second runner claiming the installed session. metaDelay
+	// holds every /meta answer (registration and reap probe alike).
+	orphanWith := func(name string, metaDelay time.Duration) *protocolRunner {
 		r := startProtocolRunner(t, dir, name, session, false)
-		// afterMeta is one-shot; re-arm it so every /meta (registration
-		// and reap probe alike) is slow.
 		var slow func()
-		slow = func() { time.Sleep(budget / 5); r.afterMeta = slow }
+		slow = func() { time.Sleep(metaDelay); r.afterMeta = slow } // afterMeta is one-shot: re-arm
 		r.afterMeta = slow
 		return r
+	}
+	// A slow orphan answers well inside the budget. It must still be
+	// classified and reaped, after the wedged endpoint.
+	slowOrphan := func(name string) *protocolRunner { return orphanWith(name, budget/10) }
+	reapErrorsFor := func(ep string) []string {
+		repMu.Lock()
+		defer repMu.Unlock()
+		var out []string
+		for _, r := range reported {
+			if strings.Contains(r, "reap of "+ep) {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	scan := func(t *testing.T) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), guard)
+		defer cancel()
+		started := time.Now()
+		if err := boot.Scan(ctx); err != nil {
+			t.Fatalf("Scan after %v: %v", time.Since(started), err)
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("Scan ran into the %v guard: an unbounded runner call held it", guard)
+		}
 	}
 
 	t.Run("startup", func(t *testing.T) {
@@ -141,22 +169,111 @@ func TestOrphanReapingIsBoundedPerRunner(t *testing.T) {
 	t.Run("periodic scan", func(t *testing.T) {
 		orphan := slowOrphan("1si1fsnd.sock")
 		setEndpoints(installed.ep, wedged, orphan.ep)
-		ctx, cancel := context.WithTimeout(context.Background(), guard)
-		defer cancel()
-		started := time.Now()
-		if err := boot.Scan(ctx); err != nil {
-			t.Fatalf("Scan with a wedged runner after %v: %v", time.Since(started), err)
-		}
-		if ctx.Err() != nil {
-			t.Fatalf("Scan ran into the %v guard: an unbounded runner call held it", guard)
-		}
+		scan(t)
 		if !orphan.reaped.Load() {
 			t.Fatal("the slow orphan behind the wedged runner was not reaped")
+		}
+	})
+
+	// A runner that answers /meta but never answers /reap. The reap is
+	// bounded too, and running out of time on it is an unknown outcome, not
+	// an error.
+	t.Run("orphan hangs on its reap", func(t *testing.T) {
+		hanging := orphanWith("1si1fsne.sock", 0)
+		hanging.onReap = func(req *http.Request) { <-req.Context().Done() }
+		setEndpoints(installed.ep, hanging.ep)
+		scan(t)
+		if got := hanging.reapCalls.Load(); got == 0 {
+			t.Fatal("the hanging orphan was never asked to reap")
+		}
+		if errs := reapErrorsFor(hanging.ep); len(errs) != 0 {
+			t.Fatalf("a reap that ran out of time was reported as an error: %v", errs)
+		}
+	})
+
+	// The probe and the reap each take most of a budget. With one budget
+	// shared between them the reap ran out of time although the runner did
+	// reap itself, and the daemon reported a failure.
+	t.Run("slow probe then slow reap", func(t *testing.T) {
+		orphan := orphanWith("1si1fsnf.sock", budget*6/10)
+		orphan.onReap = func(*http.Request) { time.Sleep(budget * 6 / 10) }
+		setEndpoints(installed.ep, orphan.ep)
+		scan(t)
+		if !orphan.reaped.Load() {
+			t.Fatal("the orphan was not reaped")
+		}
+		if errs := reapErrorsFor(orphan.ep); len(errs) != 0 {
+			t.Fatalf("a reap that completed inside its own budget was reported as an error: %v", errs)
 		}
 	})
 
 	// The installed runner was never disturbed.
 	if installed.reaped.Load() || installed.killCalls.Load() != 0 {
 		t.Fatal("the installed runner was addressed by the reaper")
+	}
+}
+
+// barrierRunners answers Meta only once `want` probes are in flight at the
+// same time, and otherwise holds each until its context ends.
+type barrierRunners struct {
+	bootstrapRunners
+	want     int64
+	inFlight atomic.Int64
+	peak     atomic.Int64
+	open     sync.Once
+	all      chan struct{}
+}
+
+func (r *barrierRunners) Meta(ctx context.Context, ep string) (sessioncoord.RunnerMeta, error) {
+	n := r.inFlight.Add(1)
+	defer r.inFlight.Add(-1)
+	for p := r.peak.Load(); n > p && !r.peak.CompareAndSwap(p, n); p = r.peak.Load() {
+	}
+	if n == r.want {
+		r.open.Do(func() { close(r.all) })
+	}
+	select {
+	case <-r.all:
+		return sessioncoord.RunnerMeta{}, errors.New("barrier probe: not an orphan")
+	case <-ctx.Done():
+		return sessioncoord.RunnerMeta{}, ctx.Err()
+	}
+}
+
+// Stuck runners must not add up: the reap pass probes them concurrently, as
+// registration does, so k of them cost about one budget rather than k.
+// Deterministic: the barrier opens only if all probes overlap, which a
+// sequential pass never does.
+func TestOrphanReapingProbesRunnersConcurrently(t *testing.T) {
+	store, err := centralstore.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	eps := []string{"ep-1", "ep-2", "ep-3"}
+	runners := &barrierRunners{want: int64(len(eps)), all: make(chan struct{})}
+	boot, err := newBootstrap(BootstrapConfig{ComposeMinInterval: -1,
+		Store: store, Runners: runners, Control: bootstrapControl{},
+		Spawner: bootstrapSpawner{}, Reconciler: bootstrapReconciler{}, Converter: &wire.Converter{},
+		Endpoints: EndpointSourceFunc(func(context.Context) ([]string, error) { return nil, nil }),
+		Clock:     func() centralstore.UnixMillis { return 100 },
+		// Long enough that the probes overlap however slowly the workers
+		// start; a sequential pass then takes 3x this and still fails.
+		RunnerBudget: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(boot.Close)
+	if _, err := boot.Converge(context.Background()); err != nil {
+		t.Fatalf("Converge: %v", err)
+	}
+	if err := boot.reapOrphans(context.Background(), eps); err != nil {
+		t.Fatalf("reapOrphans: %v", err)
+	}
+	select {
+	case <-runners.all:
+	default:
+		t.Fatalf("at most %d of %d probes were in flight together; the pass did not run them concurrently", runners.peak.Load(), len(eps))
 	}
 }
