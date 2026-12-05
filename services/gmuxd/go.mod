@@ -2,7 +2,7 @@ module github.com/gmuxapp/gmux/services/gmuxd
 
 go 1.26.1
 
-toolchain go1.26.1
+toolchain go1.26.11
 
 require (
 	github.com/BurntSushi/toml v1.6.0

@@ -12,7 +12,7 @@
 
 Optional: **moon** is installed locally via pnpm (`@moonrepo/cli`), no global install needed.
 
-The exact release toolchain is pinned in `go.work` (`toolchain go1.26.1`) and
+The exact release toolchain is pinned in `go.work` (`toolchain go1.26.11`) and
 printed by `scripts/go-toolchain.sh`; `scripts/build.sh` requests it via
 `GOTOOLCHAIN` so builds never drift to another patch release. A newer ambient
 Go works for plain `go build` / `go test` too.
