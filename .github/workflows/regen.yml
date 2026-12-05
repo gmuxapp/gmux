@@ -113,17 +113,18 @@ jobs:
           # previous release's prose into the next one. A closed but
           # unmerged release PR's prose is not carried forward either.
           #
-          # Only a PR from this repo counts: `--head release/next` also
-          # matches fork PRs whose branch is named release/next, and
-          # their body must never reach the changelog.
+          # Only a PR from this repo counts. The server-side filter
+          # `head=<owner>:release/next` matches our branch alone; fork
+          # PRs whose branch is also named release/next never reach the
+          # changelog, and however many there are they can't page ours
+          # out of the result.
           #
-          # No `|| true`: `gh pr list` exits 0 with no match, so a
+          # No `|| true`: an empty result is a normal exit 0, so a
           # failure here is a real API error. Failing the run beats
           # regenerating the body with empty prose, which would erase
           # prose that exists only in the PR body.
-          body=$(gh pr list --repo "$GITHUB_REPOSITORY" --head release/next \
-            --base main --state open --json body,isCrossRepository \
-            --jq 'map(select(.isCrossRepository | not)) | .[0].body // ""')
+          body=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&head=${GITHUB_REPOSITORY_OWNER}:release/next" \
+            --jq '.[0].body // ""')
           if [[ -z "$body" ]]; then
             prose=""
           else
