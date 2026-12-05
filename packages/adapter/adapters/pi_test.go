@@ -146,6 +146,7 @@ func TestPiIsPassthrough(t *testing.T) {
 		{"pi", "--agent-dir", "/tmp/a", "auth", "status"},
 		{"pi", "--agent-dir", "/tmp/a", "--agent-dir", "/tmp/b", "update", "self"},
 		{"pi", "--agent-dir", "/tmp/a", "--help"},
+		{"pi", "--help", "--", "--agent-dir"}, // after --, a bare --agent-dir is a message
 	}
 	for _, args := range passthrough {
 		if !p.IsPassthrough(args) {
