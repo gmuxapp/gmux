@@ -324,3 +324,93 @@ func TestCentralInputWaitKittyAcceptedAndTimesOut(t *testing.T) {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+// The local control plane answers while startup convergence is still running
+// (#521), before the composer has published any sessions payload. A wait
+// issued in that window must not read "absent from the empty view" as "the
+// session is gone": that reported a live or cleanly exited session as
+// died/runner_died. Until a view exists the only honest results are an
+// observed outcome or the caller's timeout.
+func TestWaitsDoNotReadUnpublishedViewAsDeath(t *testing.T) {
+	t.Run("send wait times out instead of dying", func(t *testing.T) {
+		r, timedOut := awaitTurnCentral(context.Background(), newSSEFanout(), make(chan sessioncoord.Outcome), "s", time.After(50*time.Millisecond))
+		if !timedOut || r.Reason != "" {
+			t.Fatalf("got %+v timedOut=%v; want a timeout", r, timedOut)
+		}
+	})
+	// The other half of the contract: once a view exists, absence from it
+	// IS the session being gone, and must still resolve as died.
+	t.Run("send wait dies when a published view lacks the session", func(t *testing.T) {
+		r, timedOut := awaitTurnCentral(context.Background(), publishedEmptyView(), make(chan sessioncoord.Outcome), "s", time.After(time.Second))
+		if timedOut || r.Reason != "died" || r.Cause != causeRunnerDied {
+			t.Fatalf("got %+v timedOut=%v; want died/runner_died", r, timedOut)
+		}
+	})
+	t.Run("send wait still resolves from outcomes", func(t *testing.T) {
+		ch := make(chan sessioncoord.Outcome, 2)
+		ch <- outcome("s", true, boolp(true), nil)
+		ch <- outcome("s", true, boolp(false), nil)
+		r, timedOut := awaitTurnCentral(context.Background(), newSSEFanout(), ch, "s", time.After(time.Second))
+		if timedOut || r.Reason != "idle" || r.Outcome != outcomeCompleted {
+			t.Fatalf("got %+v timedOut=%v; want idle/completed", r, timedOut)
+		}
+	})
+
+	ctx := context.Background()
+	st, err := centralstore.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, _, err := st.InsertSession(ctx, centralstore.NewSession{ID: "s", Adapter: "shell", Command: []string{"sh"}, CreatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	coord := sessioncoord.New(nil, &bootstrapRunners{metas: map[string]sessioncoord.RunnerMeta{}, blocked: map[string]bool{}}, st, nil, nil)
+	defer coord.Close()
+	boot := &Bootstrap{Store: st, Coordinator: coord}
+	dir := func(string) string { return t.TempDir() }
+
+	// The re-poll ticks at 500ms, well inside the 1s deadline: the old code
+	// answered died on that tick.
+	t.Run("wait times out instead of dying", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		handleWaitCentral(rec, httptest.NewRequest(http.MethodPost, "/wait?timeout=1", nil), boot, newSSEFanout(), "s", dir)
+		if rec.Code != http.StatusRequestTimeout {
+			t.Fatalf("code=%d body=%s; want 408", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("wait dies when a published view lacks the session", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		handleWaitCentral(rec, httptest.NewRequest(http.MethodPost, "/wait?timeout=2", nil), boot, publishedEmptyView(), "s", dir)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cause":"runner_died"`) {
+			t.Fatalf("code=%d body=%s; want 200 runner_died", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("wait resolves once the view is published", func(t *testing.T) {
+		f := newSSEFanout()
+		exit := 0
+		published := make(chan struct{})
+		go func() {
+			defer close(published)
+			// Publish only after the first 500ms re-poll has found no view,
+			// so that re-poll must take the "nothing observed" branch and a
+			// later one resolves. The old code answered died on that first
+			// re-poll.
+			time.Sleep(700 * time.Millisecond)
+			f.BroadcastFrames(wire.Frames{Sessions: &wire.SessionsPayload{Sessions: []wire.Session{{ID: "s", ExitCode: &exit, StartedAt: "x", Status: &wire.Status{Active: false}}}}})
+		}()
+		rec := httptest.NewRecorder()
+		handleWaitCentral(rec, httptest.NewRequest(http.MethodPost, "/wait?timeout=5", nil), boot, f, "s", dir)
+		<-published
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"reason":"idle"`) || !strings.Contains(rec.Body.String(), `"outcome":"completed"`) {
+			t.Fatalf("code=%d body=%s; want idle/completed", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+// publishedEmptyView is a composed view that exists and holds no sessions.
+func publishedEmptyView() *sseFanout {
+	f := newSSEFanout()
+	f.BroadcastFrames(wire.Frames{Sessions: &wire.SessionsPayload{Sessions: []wire.Session{}}})
+	return f
+}
