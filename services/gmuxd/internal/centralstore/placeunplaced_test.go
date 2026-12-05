@@ -31,7 +31,7 @@ func TestPlaceUnplacedSessionsPlacesMatchingAndSkipsRest(t *testing.T) {
 	addSessionCwd(t, s, "1pknzlg8", "", "/a/y", 3)
 	placeLocal(t, s, "1pknzlg8", project)
 	addSessionCwd(t, s, "1j0ydg3f", "", "/a/z", 4)
-	if _, _, err := s.DismissSessionTree(ctx, "1j0ydg3f", 5); err != nil {
+	if _, _, err := s.DismissSessionTree(ctx, "1j0ydg3f", 5, everyParentIsFamily); err != nil {
 		t.Fatal(err)
 	}
 

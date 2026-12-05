@@ -427,7 +427,7 @@ func TestExportState(t *testing.T) {
 	}, p); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.DismissSessionTree(ctx, "gone", 50); err != nil {
+	if _, _, err := s.DismissSessionTree(ctx, "gone", 50, everyParentIsFamily); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, err := s.UpsertManualPeer(ctx, ManualPeerSpec{Name: "laptop", URL: "https://user:pass@laptop:7369", Token: "sec", NodeID: "node-1"}, 5); err != nil {

@@ -154,7 +154,7 @@ pi, Claude Code, and Codex now report status/titles/attribution through injected
 
 ### Sessions and retention
 
-- **Dead sessions persist across daemon restarts** as rows in SQLite. Dismissal hides the selected session and its launch descendants and removes their project placement; retained rows and conversation identity are not hard-deleted.
+- **Dead sessions persist across daemon restarts** as rows in SQLite. Dismissal hides the selected session and its family descendants (sessions under an agent parent) and removes their project placement; retained rows and conversation identity are not hard-deleted.
 - gmux no longer surfaces conversations it never saw by scanning `~/.claude`/`~/.codex`/`~/.pi` into resumable sidebar entries; those files still power lookup and reconciliation of known sessions.
 
 ### Per-session sockets moved

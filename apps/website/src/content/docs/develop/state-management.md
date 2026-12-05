@@ -44,7 +44,7 @@ Each field on a session has a single owner. No two subsystems write the same fie
 | Held file + title + status | **Agent hook** | runner SSE `conversation_file` / `status` events |
 | Session dies (clean exit) | **Subscription** | Runner SSE `exit` event |
 | Session dies (crash) | **Discovery Scan** | Socket file gone |
-| Session hidden | **Dismiss** | User clicks × (recursive over launch descendants) |
+| Session hidden | **Dismiss** | User clicks × (recursive over family descendants) |
 | Activity stamp | **Store** | `last_output_at` when unread turns on (new unseen output) |
 
 ### Register: single entry point for live sessions
@@ -93,7 +93,7 @@ stateDiagram-v2
 
 - **alive → resumable:** Subscription receives an exit event from the runner, or discovery finds the socket gone. A dead row is offered as resumable when it has evidence it actually ran, its adapter has not declared the conversation gone, and a resume command can be derived. The stored launch `command` is preserved; the resume command is derived from `(adapter, conversation_ref)` at resume time, not written back into the row.
 - **resumable → alive:** User clicks the session. The resume handler spawns a runner for the existing session ID; when the runner registers, the coordinator merges it back to alive under the same identity.
-- **resumable → dismissed:** Dismiss stamps `dismissed_at` and removes project placement — recursively across launch descendants. The row stays in SQLite, hidden, until adapter reconciliation removes it; it does not resurface across daemon restarts.
+- **resumable → dismissed:** Dismiss stamps `dismissed_at` and removes project placement — recursively across family descendants: children of agent sessions, never sessions launched from a shell or other non-agent session. The row stays in SQLite, hidden, until adapter reconciliation removes it; it does not resurface across daemon restarts.
 - **Editor sessions** (`gmux edit`) are an exception: they're dismissed automatically when the editor closes, never becoming resumable.
 
 ## Derived fields

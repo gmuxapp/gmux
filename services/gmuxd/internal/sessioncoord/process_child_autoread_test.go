@@ -49,7 +49,7 @@ func TestProcessChildAutoReadSuccessfulFullExitPolicy(t *testing.T) {
 			if tc.liveParent != nil {
 				r.install(registryEntry{Runtime: Runtime{SessionID: *tc.liveParent, Generation: 1, RowVersion: 1}, dead: make(chan struct{})})
 			}
-			c := New(r, nil, d, nil, nil, WithProcessChildAutoRead(func(s centralstore.Session) bool { return s.Adapter == "agent" }))
+			c := New(r, nil, d, nil, nil, WithSemanticSessions(func(s centralstore.Session) bool { return s.Adapter == "agent" }))
 			unread, token, at, code, alive := true, "result-1", centralstore.UnixMillis(20), tc.exitCode, false
 			facts := centralstore.RunnerFacts{
 				Unread: &unread, UnreadToken: &token,
@@ -92,7 +92,7 @@ func TestProcessChildAutoReadPolicyReadFaultStillCommitsAndRemoves(t *testing.T)
 			r.install(registryEntry{Runtime: Runtime{SessionID: child, Generation: 1, RowVersion: 1}, dead: make(chan struct{})})
 			r.install(registryEntry{Runtime: Runtime{SessionID: parent, Generation: 1, RowVersion: 1}, dead: make(chan struct{})})
 			errs := &fakeErrorSink{}
-			c := New(r, nil, d, nil, errs, WithProcessChildAutoRead(func(centralstore.Session) bool { return false }))
+			c := New(r, nil, d, nil, errs, WithSemanticSessions(func(centralstore.Session) bool { return false }))
 			c.apply(context.Background(), child, 1, successfulExitEvent())
 			if applied.ID != child || applied.SuppressUnread {
 				t.Fatalf("exit was dropped or suppressed after policy fault: %+v", applied)
@@ -135,7 +135,7 @@ func TestSuppressionDecisionNeverTagsReplacementGeneration(t *testing.T) {
 		r.install(registryEntry{Runtime: Runtime{SessionID: child, Generation: 2, RowVersion: 3}, dead: make(chan struct{})})
 		return centralstore.MutationResult{Changed: true, SessionsDirty: true, SessionVersion: 2}, nil
 	}
-	c := New(r, nil, d, nil, nil, WithProcessChildAutoRead(func(centralstore.Session) bool { return false }))
+	c := New(r, nil, d, nil, nil, WithSemanticSessions(func(centralstore.Session) bool { return false }))
 	events, unsubscribe := c.SubscribeOutcomes()
 	defer unsubscribe()
 	c.apply(context.Background(), child, 1, successfulExitEvent())
@@ -177,7 +177,7 @@ func TestFastDeadRegistrationAutoReadPolicy(t *testing.T) {
 			if tc.parentAlive {
 				r.install(registryEntry{Runtime: Runtime{SessionID: parent, Generation: 1, RowVersion: 1}, dead: make(chan struct{})})
 			}
-			coord := New(r, client, dur, nil, nil, WithProcessChildAutoRead(func(s centralstore.Session) bool { return s.Adapter == "agent" }))
+			coord := New(r, client, dur, nil, nil, WithSemanticSessions(func(s centralstore.Session) bool { return s.Adapter == "agent" }))
 			if _, err := coord.Register(context.Background(), RegisterRequest{Endpoint: "fast"}); err != nil {
 				t.Fatal(err)
 			}
@@ -190,7 +190,7 @@ func TestFastDeadRegistrationAutoReadPolicy(t *testing.T) {
 
 func TestFastDeadRegistrationUsesCurrentDurableParent(t *testing.T) {
 	launchParent, currentParent, child := centralstore.SessionID("parent01"), centralstore.SessionID("parent02"), centralstore.SessionID("child001")
-	c := New(NewRegistry(), nil, nil, nil, nil, WithProcessChildAutoRead(func(centralstore.Session) bool { return false }))
+	c := New(NewRegistry(), nil, nil, nil, nil, WithSemanticSessions(func(centralstore.Session) bool { return false }))
 	c.registry.install(registryEntry{Runtime: Runtime{SessionID: launchParent, Generation: 1}, dead: make(chan struct{})})
 	unread, token := true, "fresh"
 	facts := centralstore.RunnerFacts{Unread: &unread, UnreadToken: &token}
@@ -222,7 +222,7 @@ func TestFastDeadRegistrationPolicyReadFailureFailsClosed(t *testing.T) {
 	r := NewRegistry()
 	r.install(registryEntry{Runtime: Runtime{SessionID: parent, Generation: 1}, dead: make(chan struct{})})
 	errs := &fakeErrorSink{}
-	coord := New(r, client, dur, nil, errs, WithProcessChildAutoRead(func(centralstore.Session) bool { return false }))
+	coord := New(r, client, dur, nil, errs, WithSemanticSessions(func(centralstore.Session) bool { return false }))
 	if _, err := coord.Register(context.Background(), RegisterRequest{Endpoint: "fast"}); err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestFastDeadRegistrationSuppressionRetryPreservesOlderOutcome(t *testing.T)
 	}
 	r := NewRegistry()
 	r.install(registryEntry{Runtime: Runtime{SessionID: parent, Generation: 1}, dead: make(chan struct{})})
-	coord := New(r, client, dur, nil, nil, WithProcessChildAutoRead(func(centralstore.Session) bool { return false }))
+	coord := New(r, client, dur, nil, nil, WithSemanticSessions(func(centralstore.Session) bool { return false }))
 	outcomes, unsubscribe := coord.SubscribeOutcomes()
 	defer unsubscribe()
 	if _, err := coord.Register(context.Background(), RegisterRequest{Endpoint: "fast"}); err != nil {

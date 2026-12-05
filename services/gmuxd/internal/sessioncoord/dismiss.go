@@ -3,7 +3,6 @@ package sessioncoord
 import (
 	"context"
 	"fmt"
-	"sort"
 
 	"github.com/gmuxapp/gmux/services/gmuxd/internal/centralstore"
 )
@@ -16,8 +15,8 @@ import (
 // suffices for UI busy-retry mapping.
 var ErrSubtreeBusy = fmt.Errorf("%w: in the subtree", ErrLifecycleOpInFlight)
 
-// Dismiss dismisses the session's entire launch subtree in one durable
-// transaction (ADR 0026 §6: hidden, not forgotten). The whole operation —
+// Dismiss dismisses the session's family subtree (DismissalScope) in one
+// durable transaction (ADR 0026 §6: hidden, not forgotten). The whole operation —
 // subtree read, liveness/claim/convergence checks, and the store commit —
 // runs under the lifecycle mutex, so no registration (which commits under
 // the same mutex) can interleave between the checks and the commit, and no
@@ -48,30 +47,15 @@ func (c *Coordinator) Dismiss(ctx context.Context, root centralstore.SessionID) 
 		return nil, err
 	}
 	byID := make(map[centralstore.SessionID]centralstore.Session, len(sessions))
-	children := make(map[centralstore.SessionID][]centralstore.SessionID)
 	for _, s := range sessions {
 		byID[s.ID] = s
-		if s.ParentSessionID != nil {
-			children[*s.ParentSessionID] = append(children[*s.ParentSessionID], s.ID)
-		}
 	}
 	if _, ok := byID[root]; !ok {
 		c.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s", centralstore.ErrSessionNotFound, root)
 	}
 	windowOpen := c.convergeCandidates != nil && !c.convergeClosed
-	members := []centralstore.SessionID{root}
-	seen := map[centralstore.SessionID]bool{root: true}
-	for i := 0; i < len(members); i++ {
-		kids := append([]centralstore.SessionID(nil), children[members[i]]...)
-		sort.Slice(kids, func(a, b int) bool { return kids[a] < kids[b] })
-		for _, k := range kids {
-			if !seen[k] {
-				seen[k] = true
-				members = append(members, k)
-			}
-		}
-	}
+	members := centralstore.DismissalSubtree(sessions, root, c.semanticSession)
 	memberSet := make(map[centralstore.SessionID]bool, len(members))
 	for _, id := range members {
 		memberSet[id] = true
@@ -93,7 +77,7 @@ func (c *Coordinator) Dismiss(ctx context.Context, root centralstore.SessionID) 
 		return nil, fmt.Errorf("%w: active-subagent launch reservation in subtree", ErrSubtreeBusy)
 	}
 
-	dismissed, result, err := c.durable.DismissSessionTree(ctx, root, c.now())
+	dismissed, result, err := c.durable.DismissSessionTree(ctx, root, c.now(), c.semanticSession)
 	seq := c.outcomes.allocSeq() // stamp before releasing c.mu
 	c.mu.Unlock()
 	if err != nil {
@@ -104,6 +88,24 @@ func (c *Coordinator) Dismiss(ctx context.Context, root centralstore.SessionID) 
 	c.publish(ctx, result)
 	c.emitOutcomes(ctx, seq, dismissed...)
 	return dismissed, nil
+}
+
+// DismissalScope returns the sessions a dismissal of root reaches: root and
+// its family descendants (centralstore.DismissalSubtree under this
+// coordinator's semantic classifier). The dismiss route stops the live ones
+// before calling Dismiss, which re-derives the same scope under the
+// lifecycle mutex and refuses if any member is still live.
+func (c *Coordinator) DismissalScope(ctx context.Context, root centralstore.SessionID) ([]centralstore.SessionID, error) {
+	sessions, err := c.durable.ListSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range sessions {
+		if s.ID == root {
+			return centralstore.DismissalSubtree(sessions, root, c.semanticSession), nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %s", centralstore.ErrSessionNotFound, root)
 }
 
 // Remove hard-deletes one retained session row (e.g. retention deciding a

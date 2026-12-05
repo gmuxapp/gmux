@@ -373,7 +373,7 @@ func (d *fakeDurable) SweepDeadSessions(ctx context.Context, candidates []centra
 	return d.sweepResult(candidates, at)
 }
 
-func (d *fakeDurable) DismissSessionTree(ctx context.Context, root centralstore.SessionID, at centralstore.UnixMillis) ([]centralstore.SessionID, centralstore.MutationResult, error) {
+func (d *fakeDurable) DismissSessionTree(ctx context.Context, root centralstore.SessionID, at centralstore.UnixMillis, _ func(centralstore.Session) bool) ([]centralstore.SessionID, centralstore.MutationResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dismissCalls = append(d.dismissCalls, root)
@@ -718,7 +718,7 @@ func (d *scheduledDurable) ReplaceProjectCatalogAndRematch(context.Context, []ce
 func (d *scheduledDurable) PlaceUnplacedSessions(context.Context, []centralstore.SessionID, centralstore.UnixMillis) (centralstore.MutationResult, error) {
 	return centralstore.MutationResult{}, nil
 }
-func (d *scheduledDurable) DismissSessionTree(context.Context, centralstore.SessionID, centralstore.UnixMillis) ([]centralstore.SessionID, centralstore.MutationResult, error) {
+func (d *scheduledDurable) DismissSessionTree(context.Context, centralstore.SessionID, centralstore.UnixMillis, func(centralstore.Session) bool) ([]centralstore.SessionID, centralstore.MutationResult, error) {
 	return nil, centralstore.MutationResult{}, nil
 }
 func (d *scheduledDurable) RemoveSessionAtVersion(context.Context, centralstore.SessionID, centralstore.RowVersion) (centralstore.MutationResult, error) {

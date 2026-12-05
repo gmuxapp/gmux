@@ -103,7 +103,7 @@ type Durable interface {
 	PlaceUnplacedSessions(context.Context, []centralstore.SessionID, centralstore.UnixMillis) (centralstore.MutationResult, error)
 	// DismissSessionTree and RemoveSessionAtVersion back the dismissal and
 	// hard-deletion coordinator operations (see dismiss.go).
-	DismissSessionTree(context.Context, centralstore.SessionID, centralstore.UnixMillis) ([]centralstore.SessionID, centralstore.MutationResult, error)
+	DismissSessionTree(context.Context, centralstore.SessionID, centralstore.UnixMillis, func(centralstore.Session) bool) ([]centralstore.SessionID, centralstore.MutationResult, error)
 	RemoveSessionAtVersion(context.Context, centralstore.SessionID, centralstore.RowVersion) (centralstore.MutationResult, error)
 }
 
@@ -251,8 +251,11 @@ type Coordinator struct {
 	// installed registry generations, never durable active/status flags.
 	activeSubagents *activeSubagentBudget
 
-	// semanticSession classifies durable rows for successful process-exit
-	// supervision. Nil disables the policy (useful for embedders and old tests).
+	// semanticSession is the server's semantic-agent capability boundary over
+	// durable rows. It decides successful process-exit supervision and which
+	// parent edges are family edges for recursive dismissal. Nil disables the
+	// supervision policy and makes dismissal root-only (useful for embedders
+	// and old tests).
 	semanticSession func(centralstore.Session) bool
 
 	// Startup convergence barrier state (see convergence.go). Guarded by mu.
@@ -299,10 +302,11 @@ func WithActiveSubagentBudget(limits []int, disabled bool, semantic func(string)
 	}
 }
 
-// WithProcessChildAutoRead enables successful full-exit supervision. The
-// classifier is the server's semantic capability boundary; semantic sessions
-// always retain strict attention.
-func WithProcessChildAutoRead(semantic func(centralstore.Session) bool) Option {
+// WithSemanticSessions installs the server's semantic capability boundary.
+// It enables successful full-exit supervision (semantic sessions always
+// retain strict attention) and defines family edges for recursive dismissal:
+// only a semantic parent's children are dismissed with it.
+func WithSemanticSessions(semantic func(centralstore.Session) bool) Option {
 	return func(c *Coordinator) { c.semanticSession = semantic }
 }
 

@@ -398,7 +398,8 @@ func RenderCentral(t *testing.T, w *World) (wire.Frames, *wire.Cache) {
 			}
 		}
 		if f.Dismissed {
-			if _, _, err := db.DismissSessionTree(ctx, centralstore.SessionID(f.ID), centralstore.UnixMillis(time.Now().UnixMilli())); err != nil {
+			// Root-only (nil classifier): the old model drops exactly this row.
+			if _, _, err := db.DismissSessionTree(ctx, centralstore.SessionID(f.ID), centralstore.UnixMillis(time.Now().UnixMilli()), nil); err != nil {
 				t.Fatal(err)
 			}
 		}

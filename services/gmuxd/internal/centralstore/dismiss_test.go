@@ -3,6 +3,7 @@ package centralstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -25,6 +26,11 @@ func mustRegister(t *testing.T, s *Store, r RunnerRegistration) Session {
 	return out
 }
 
+// everyParentIsFamily classifies every session as a semantic agent, so the
+// store-mechanics tests below see the whole parent_session_id tree as one
+// family. Edge selection itself is covered by the DismissalSubtree tests.
+func everyParentIsFamily(Session) bool { return true }
+
 // treeFixture: parent p with child c and grandchild g, plus an unrelated
 // root sibling x, all placed in project "one".
 func treeFixture(t *testing.T, s *Store) {
@@ -42,7 +48,7 @@ func TestDismissSessionTreeRecursive(t *testing.T) {
 	treeFixture(t, s)
 	before := mustSession(t, s, "c")
 
-	dismissed, result, err := s.DismissSessionTree(ctx, "p", 500)
+	dismissed, result, err := s.DismissSessionTree(ctx, "p", 500, everyParentIsFamily)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +93,7 @@ func TestDismissSessionTreeFollowsReparentedOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dismissed, _, err := s.DismissSessionTree(ctx, "x", 500)
+	dismissed, _, err := s.DismissSessionTree(ctx, "x", 500, everyParentIsFamily)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +114,7 @@ func TestDismissSessionTreeRepairsChildSiblingScope(t *testing.T) {
 		mustRegister(t, s, regWithParent(id, "p", "/one", UnixMillis(20+i)))
 	}
 
-	if _, _, err := s.DismissSessionTree(ctx, "c2", 500); err != nil {
+	if _, _, err := s.DismissSessionTree(ctx, "c2", 500, everyParentIsFamily); err != nil {
 		t.Fatal(err)
 	}
 	p1 := localPlacement(t, s, "c1")
@@ -126,10 +132,10 @@ func TestDismissSessionTreeSkipsAlreadyDismissedMembers(t *testing.T) {
 	s := openKernelStore(t)
 	treeFixture(t, s)
 
-	if _, _, err := s.DismissSessionTree(ctx, "g", 100); err != nil {
+	if _, _, err := s.DismissSessionTree(ctx, "g", 100, everyParentIsFamily); err != nil {
 		t.Fatal(err)
 	}
-	dismissed, _, err := s.DismissSessionTree(ctx, "p", 500)
+	dismissed, _, err := s.DismissSessionTree(ctx, "p", 500, everyParentIsFamily)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +151,7 @@ func TestDismissDismissedRootConvergesResurfacedDescendants(t *testing.T) {
 	ctx := context.Background()
 	s := openKernelStore(t)
 	treeFixture(t, s)
-	if _, _, err := s.DismissSessionTree(ctx, "p", 100); err != nil {
+	if _, _, err := s.DismissSessionTree(ctx, "p", 100, everyParentIsFamily); err != nil {
 		t.Fatal(err)
 	}
 	// The child re-registers: dismissal cleared, visible again.
@@ -154,7 +160,7 @@ func TestDismissDismissedRootConvergesResurfacedDescendants(t *testing.T) {
 		t.Fatalf("re-registration must clear dismissal: %#v", v)
 	}
 
-	dismissed, result, err := s.DismissSessionTree(ctx, "p", 500)
+	dismissed, result, err := s.DismissSessionTree(ctx, "p", 500, everyParentIsFamily)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,20 +180,20 @@ func TestDismissSessionTreeNoOpAndErrors(t *testing.T) {
 	s := openKernelStore(t)
 	treeFixture(t, s)
 
-	if _, _, err := s.DismissSessionTree(ctx, "missing", 1); !errors.Is(err, ErrSessionNotFound) {
+	if _, _, err := s.DismissSessionTree(ctx, "missing", 1, everyParentIsFamily); !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("err=%v", err)
 	}
-	if _, _, err := s.DismissSessionTree(ctx, "", 1); err == nil {
+	if _, _, err := s.DismissSessionTree(ctx, "", 1, everyParentIsFamily); err == nil {
 		t.Fatal("empty id must be rejected")
 	}
-	if _, _, err := s.DismissSessionTree(ctx, "p", -1); err == nil {
+	if _, _, err := s.DismissSessionTree(ctx, "p", -1, everyParentIsFamily); err == nil {
 		t.Fatal("negative timestamp must be rejected")
 	}
 
-	if _, _, err := s.DismissSessionTree(ctx, "p", 100); err != nil {
+	if _, _, err := s.DismissSessionTree(ctx, "p", 100, everyParentIsFamily); err != nil {
 		t.Fatal(err)
 	}
-	dismissed, result, err := s.DismissSessionTree(ctx, "p", 200)
+	dismissed, result, err := s.DismissSessionTree(ctx, "p", 200, everyParentIsFamily)
 	if err != nil || dismissed != nil || result.Changed || result.SessionsDirty || result.WorldDirty {
 		t.Fatalf("fully dismissed subtree must be a silent no-op: %v %#v err=%v", dismissed, result, err)
 	}
@@ -198,7 +204,7 @@ func TestDismissSessionTreeRollsBackAtomically(t *testing.T) {
 	s := openKernelStore(t)
 	treeFixture(t, s)
 	s.beforePlacementFinalize = func() error { return errors.New("injected") }
-	if _, _, err := s.DismissSessionTree(ctx, "p", 500); err == nil {
+	if _, _, err := s.DismissSessionTree(ctx, "p", 500, everyParentIsFamily); err == nil {
 		t.Fatal("injected fault must fail the transaction")
 	}
 	s.beforePlacementFinalize = nil
@@ -216,7 +222,7 @@ func TestDismissedSessionHiddenFromSnapshotButRetained(t *testing.T) {
 	ctx := context.Background()
 	s := openKernelStore(t)
 	treeFixture(t, s)
-	if _, _, err := s.DismissSessionTree(ctx, "p", 500); err != nil {
+	if _, _, err := s.DismissSessionTree(ctx, "p", 500, everyParentIsFamily); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := s.ReadSnapshot(ctx, SnapshotQuery{IncludeSessions: true, IncludeProjects: true})
@@ -239,7 +245,7 @@ func TestUndismissalResurfacesAsRootWhenParentDismissed(t *testing.T) {
 	ctx := context.Background()
 	s := openKernelStore(t)
 	treeFixture(t, s)
-	if _, _, err := s.DismissSessionTree(ctx, "p", 500); err != nil {
+	if _, _, err := s.DismissSessionTree(ctx, "p", 500, everyParentIsFamily); err != nil {
 		t.Fatal(err)
 	}
 	mustRegister(t, s, regWithParent("c", "p", "/one", 600))
@@ -256,7 +262,7 @@ func TestUndismissalResurfacesUnderVisibleParent(t *testing.T) {
 	ctx := context.Background()
 	s := openKernelStore(t)
 	treeFixture(t, s)
-	if _, _, err := s.DismissSessionTree(ctx, "c", 500); err != nil {
+	if _, _, err := s.DismissSessionTree(ctx, "c", 500, everyParentIsFamily); err != nil {
 		t.Fatal(err)
 	}
 	mustRegister(t, s, regWithParent("c", "p", "/one", 600))
@@ -323,5 +329,102 @@ func TestParentDeletionPromotesChildrenAsGenuineRoots(t *testing.T) {
 	}
 	if p := localPlacement(t, s, "g"); p == nil || p.scope != "c:l:c2" || p.pos != 0 {
 		t.Fatalf("grandchild scope: %#v", p)
+	}
+}
+
+func TestDismissalSubtreeBreadthFirstSorted(t *testing.T) {
+	root := SessionID("root")
+	childA, childB := SessionID("child-a"), SessionID("child-b")
+	rows := []Session{
+		{ID: "unrelated"},
+		{ID: childB, ParentSessionID: &root},
+		{ID: "grandchild", ParentSessionID: &childA},
+		{ID: root},
+		{ID: childA, ParentSessionID: &root},
+	}
+	got := DismissalSubtree(rows, root, everyParentIsFamily)
+	want := []SessionID{root, childA, childB, "grandchild"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// TestDismissalSubtreeFollowsOnlyFamilyEdges pins #550: a session launched
+// from a non-agent (a shell, editor, or plain process) records that parent
+// but is presented as its own root, so dismissing the launcher must not reach
+// it. Family edges below an agent are still followed, and the walk stops at
+// the first non-agent: agent → shell is family, shell → its launch is not.
+func TestDismissalSubtreeFollowsOnlyFamilyEdges(t *testing.T) {
+	agent, shell, agentKid := SessionID("agent"), SessionID("shell"), SessionID("agent-kid")
+	rows := []Session{
+		{ID: agent, Adapter: "pi"},
+		{ID: shell, Adapter: "shell", ParentSessionID: &agent},
+		{ID: "launched-from-shell", Adapter: "pi", ParentSessionID: &shell},
+		{ID: agentKid, Adapter: "pi", ParentSessionID: &agent},
+		{ID: "agent-grandkid", Adapter: "shell", ParentSessionID: &agentKid},
+	}
+	semantic := func(v Session) bool { return v.Adapter == "pi" }
+
+	if got, want := DismissalSubtree(rows, shell, semantic), []SessionID{shell}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("shell scope = %v, want %v", got, want)
+	}
+	want := []SessionID{agent, agentKid, shell, "agent-grandkid"}
+	if got := DismissalSubtree(rows, agent, semantic); !reflect.DeepEqual(got, want) {
+		t.Fatalf("agent scope = %v, want %v", got, want)
+	}
+	if got, want := DismissalSubtree(rows, agent, nil), []SessionID{agent}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("nil classifier scope = %v, want %v", got, want)
+	}
+}
+
+// TestDismissSessionTreeLeavesNonFamilyLaunchesVisible is the store half of
+// #550: the transaction hides only the family scope, and the surviving
+// launch keeps its placement and its recorded parent.
+func TestDismissSessionTreeLeavesNonFamilyLaunchesVisible(t *testing.T) {
+	ctx := context.Background()
+	s := openKernelStore(t)
+	treeFixture(t, s) // p → c → g, all shell rows
+	onlyP := func(v Session) bool { return v.ID == "p" }
+
+	dismissed, _, err := s.DismissSessionTree(ctx, "p", 500, onlyP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(dismissed, []SessionID{"p", "c"}) {
+		t.Fatalf("dismissed=%v, want [p c]", dismissed)
+	}
+	g := mustSession(t, s, "g")
+	if g.DismissedAt != nil {
+		t.Fatalf("launch of a non-agent was dismissed: %#v", g.DismissedAt)
+	}
+	if g.ParentSessionID == nil || *g.ParentSessionID != "c" {
+		t.Fatalf("recorded parent changed: %#v", g.ParentSessionID)
+	}
+	// Its recorded parent is hidden, so it is placed as a root, appended
+	// after the surviving root x.
+	if p := localPlacement(t, s, "g"); p == nil || p.scope != "r" || p.pos != 1 {
+		t.Fatalf("surviving launch must stay placed as a root: %#v", p)
+	}
+}
+
+// BenchmarkDismissalSubtree mirrors the browser repro corpus: 1,000 stored
+// sessions, 500 of them family children of the dismissed root.
+func BenchmarkDismissalSubtree(b *testing.B) {
+	root := SessionID("root")
+	rows := make([]Session, 0, 1000)
+	rows = append(rows, Session{ID: root, Adapter: "pi"})
+	for i := 0; i < 500; i++ {
+		rows = append(rows, Session{ID: SessionID(fmt.Sprintf("child-%04d", i)), Adapter: "shell", ParentSessionID: &root})
+	}
+	for i := 0; i < 499; i++ {
+		rows = append(rows, Session{ID: SessionID(fmt.Sprintf("other-%04d", i)), Adapter: "shell"})
+	}
+	semantic := func(v Session) bool { return v.Adapter == "pi" }
+
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if got := DismissalSubtree(rows, root, semantic); len(got) != 501 {
+			b.Fatalf("got %d sessions, want 501", len(got))
+		}
 	}
 }

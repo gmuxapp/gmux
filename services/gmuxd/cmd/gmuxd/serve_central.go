@@ -1545,18 +1545,20 @@ func handleCentralSessionAction(w http.ResponseWriter, r *http.Request, boot *Bo
 			writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
 			return
 		}
-		rows, err := sessionTreeRows(r.Context(), boot.Store, sid)
+		// Closing a session stops and hides its family, never sessions it
+		// merely launched: see centralstore.DismissalSubtree (#550).
+		scope, err := boot.Coordinator.DismissalScope(r.Context(), sid)
 		if err != nil {
-			writeError(w, http.StatusNotFound, "not_found", "session not found")
+			writeCentralLifecycleError(w, err)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		for _, row := range rows {
-			if _, live := registryRuntime(boot.Registry, row.ID); !live {
+		for _, id := range scope {
+			if _, live := registryRuntime(boot.Registry, id); !live {
 				continue
 			}
-			if err := boot.Coordinator.Stop(ctx, row.ID); err != nil {
+			if err := boot.Coordinator.Stop(ctx, id); err != nil {
 				writeCentralLifecycleError(w, err)
 				return
 			}

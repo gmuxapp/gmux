@@ -49,7 +49,7 @@ func TestComposedSupervisedExitReachesNotificationRouter(t *testing.T) {
 	fleet.streams[parentEP] = &harnessStream{events: make(chan sessioncoord.RunnerEvent, 8), incarnation: parentInc}
 	fleet.streams[childEP] = &harnessStream{events: make(chan sessioncoord.RunnerEvent, 8), incarnation: childInc}
 	errs := &recordingCoordErrors{}
-	coord := sessioncoord.New(nil, fleet, store, nil, errs, sessioncoord.WithProcessChildAutoRead(func(centralstore.Session) bool { return false }))
+	coord := sessioncoord.New(nil, fleet, store, nil, errs, sessioncoord.WithSemanticSessions(func(centralstore.Session) bool { return false }))
 	defer coord.Close()
 	if _, err := coord.Register(ctx, sessioncoord.RegisterRequest{Endpoint: parentEP, AssertedID: parent}); err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func TestComposedFastDeadRegistrationAutoReadsAtomically(t *testing.T) {
 		ExitCode: centralstore.NullablePatch[int]{Set: &code}, ExitedAt: centralstore.NullablePatch[centralstore.UnixMillis]{Set: &exited},
 	}}}
 	fleet.streams["child"] = &harnessStream{events: make(chan sessioncoord.RunnerEvent, 8), incarnation: "c-inc"}
-	coord := sessioncoord.New(nil, fleet, store, nil, nil, sessioncoord.WithProcessChildAutoRead(func(centralstore.Session) bool { return false }))
+	coord := sessioncoord.New(nil, fleet, store, nil, nil, sessioncoord.WithSemanticSessions(func(centralstore.Session) bool { return false }))
 	defer coord.Close()
 	if _, err := coord.Register(ctx, sessioncoord.RegisterRequest{Endpoint: "parent", AssertedID: parent}); err != nil {
 		t.Fatal(err)
