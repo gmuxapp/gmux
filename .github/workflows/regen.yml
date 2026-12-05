@@ -57,6 +57,8 @@ jobs:
         id: event
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
           SENDER: ${{ github.event.sender.login }}
         run: |
@@ -64,7 +66,11 @@ jobs:
           #   skip   - non-applicable PR, no work, status check passes.
           #   noop   - applicable but bot-triggered, no work, status check passes.
           #   regen  - do the actual work.
-          if [[ "$EVENT" == "pull_request" && "$HEAD_REF" != "release/next" ]]; then
+          #
+          # Only this repo's own release/next is the release PR. A fork
+          # can name its branch release/next too; that PR is skipped.
+          if [[ "$EVENT" == "pull_request" ]] &&
+             [[ "$HEAD_REF" != "release/next" || "$HEAD_REPO" != "$REPO" ]]; then
             mode=skip
           elif [[ "$SENDER" == "github-actions[bot]" ]]; then
             mode=noop
@@ -98,9 +104,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # If the release PR already exists, extract human-edited
-          # prose from its body. If it doesn't, prose is empty.
-          body=$(gh pr view release/next --json body --jq '.body' 2>/dev/null || true)
+          # If an open release PR exists, extract human-edited prose
+          # from its body. If it doesn't, prose is empty.
+          #
+          # Only an OPEN PR counts. `gh pr view release/next` also
+          # matches merged PRs, and every release reuses the branch
+          # name, so the first regen after a release used to copy the
+          # previous release's prose into the next one. A closed but
+          # unmerged release PR's prose is not carried forward either.
+          #
+          # Only a PR from this repo counts: `--head release/next` also
+          # matches fork PRs whose branch is named release/next, and
+          # their body must never reach the changelog.
+          #
+          # No `|| true`: `gh pr list` exits 0 with no match, so a
+          # failure here is a real API error. Failing the run beats
+          # regenerating the body with empty prose, which would erase
+          # prose that exists only in the PR body.
+          body=$(gh pr list --repo "$GITHUB_REPOSITORY" --head release/next \
+            --base main --state open --json body,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not)) | .[0].body // ""')
           if [[ -z "$body" ]]; then
             prose=""
           else

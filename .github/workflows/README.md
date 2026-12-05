@@ -52,7 +52,7 @@ Because we use **rebase merge** (not squash merge), every atomic commit on a fea
    - `skip` for non-`release/next` PRs (early-exits, status check stays green so branch protection isn't broken for normal PRs).
    - `noop` for events sent by the `github-actions[bot]` (the workflow's own force-push). Status check still goes green on the new SHA, breaking the loop.
    - `regen` otherwise.
-2. Reads existing prose (if any) from the open `release/next` PR body, between the `<!-- prose-start -->` and `<!-- prose-end -->` markers.
+2. Reads existing prose (if any) from the open `release/next` PR body, between the `<!-- prose-start -->` and `<!-- prose-end -->` markers. Only an open PR from this repo counts: a new release PR starts with empty prose, the prose of a merged or closed release PR is not carried forward, and a fork PR whose branch is also named `release/next` is ignored.
 3. `version.sh` exits early if HEAD is a release commit (loop prevention) or there are no releasable commits.
 4. [git-cliff](https://git-cliff.org/) scans commits between the last `v*` tag and HEAD and computes the next version (semver bump from the highest-impact commit).
 5. The script writes:
