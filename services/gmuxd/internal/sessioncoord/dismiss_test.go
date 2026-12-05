@@ -312,11 +312,13 @@ func newGatedLifecycleCoord(t *testing.T, rows ...centralstore.NewSession) (*Coo
 // TestReparentSerializesWithDismissMoveIn reproduces the previously unsafe
 // schedule: a live root is adopted after Dismiss has checked an unrelated
 // dead root but before its subtree transaction. Reparent must wait until the
-// dismissal commits, leaving the live session visible.
+// dismissal commits, leaving the live session visible. The root is an agent
+// so the adoption creates a family edge the dismissal would follow; under a
+// shell root the walk would stop there and the schedule could not hide it.
 func TestReparentSerializesWithDismissMoveIn(t *testing.T) {
 	ctx := context.Background()
 	coord, store := newGatedLifecycleCoord(t,
-		centralstore.NewSession{ID: "root", Adapter: "shell", CreatedAt: 1},
+		centralstore.NewSession{ID: "root", Adapter: "pi", CreatedAt: 1},
 		centralstore.NewSession{ID: "live", Adapter: "shell", CreatedAt: 2},
 	)
 	coord.registry.install(registryEntry{Runtime: Runtime{SessionID: "live", Generation: 1}, dead: make(chan struct{})})

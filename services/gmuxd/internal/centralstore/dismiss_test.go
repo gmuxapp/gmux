@@ -3,6 +3,7 @@ package centralstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -403,5 +404,27 @@ func TestDismissSessionTreeLeavesNonFamilyLaunchesVisible(t *testing.T) {
 	// after the surviving root x.
 	if p := localPlacement(t, s, "g"); p == nil || p.scope != "r" || p.pos != 1 {
 		t.Fatalf("surviving launch must stay placed as a root: %#v", p)
+	}
+}
+
+// BenchmarkDismissalSubtree mirrors the browser repro corpus: 1,000 stored
+// sessions, 500 of them family children of the dismissed root.
+func BenchmarkDismissalSubtree(b *testing.B) {
+	root := SessionID("root")
+	rows := make([]Session, 0, 1000)
+	rows = append(rows, Session{ID: root, Adapter: "pi"})
+	for i := 0; i < 500; i++ {
+		rows = append(rows, Session{ID: SessionID(fmt.Sprintf("child-%04d", i)), Adapter: "shell", ParentSessionID: &root})
+	}
+	for i := 0; i < 499; i++ {
+		rows = append(rows, Session{ID: SessionID(fmt.Sprintf("other-%04d", i)), Adapter: "shell"})
+	}
+	semantic := func(v Session) bool { return v.Adapter == "pi" }
+
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if got := DismissalSubtree(rows, root, semantic); len(got) != 501 {
+			b.Fatalf("got %d sessions, want 501", len(got))
+		}
 	}
 }
