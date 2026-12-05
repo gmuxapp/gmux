@@ -38,6 +38,39 @@ Or download binaries directly from [GitHub Releases](https://github.com/gmuxapp/
 
 ---
 
+## v2.2.0 - 2026-12-05
+
+- **Sessions started from a shell outlive it.** Closing a shell in the web UI used to stop and hide agents launched inside it with `gmux -- pi`, `gmux -d` or `gmux agent prompt --new`, even though they appeared as separate sessions. Closing the shell now leaves them running. Closing an agent still closes its own subagents ([#553](https://github.com/gmuxapp/gmux/pull/553)).
+- **Expired Tailscale keys are reported and fixable.** When the key of gmux's built-in Tailscale node expires, other devices can no longer reach the host. `gmux daemon status` now has a `tailscale:` line saying whether this host is reachable, and why not if it isn't (key expired, login needed, HTTPS off). `gmux remote` now gets a fresh login URL for an expired key; before, it said "Remote access is active." If Tailscale offers no URL, it prints the `TS_AUTHKEY=<key> gmux daemon restart` recovery step ([#546](https://github.com/gmuxapp/gmux/pull/546), [#548](https://github.com/gmuxapp/gmux/pull/548), [#549](https://github.com/gmuxapp/gmux/pull/549)).
+- **One stuck process can no longer hang the daemon.** A gmux runner that accepted connections but never answered (for example a stopped or deadlocked process) could keep the daemon from finishing startup, so the web UI and peers never connected, and could stall session discovery. Every check of a runner now has a time limit, stuck runners are checked in parallel, and the daemon logs once when a runner stops answering ([#557](https://github.com/gmuxapp/gmux/pull/557)).
+- **No false "died" while the daemon starts.** `gmux wait` and `gmux send --wait` could report a live or cleanly exited session as `died` (`runner_died`) if they ran while the daemon was still recovering sessions after a restart. They now wait for the real state ([#554](https://github.com/gmuxapp/gmux/pull/554)).
+- **Security updates.** gmux is now built with Go 1.26.11, which carries the Go security fixes released since 1.26.1 (net/http, crypto/tls, crypto/x509 and others), and its Go dependencies are updated ([#558](https://github.com/gmuxapp/gmux/pull/558)).
+- **Terminal fixes from xterm.js.** The terminal is updated to xterm.js 6.1.0-beta.340 (with gmux's own patches carried over). WebGL terminals no longer stay blank after a GPU restart, resizing no longer brings back cleared selections or cuts wide characters at the edge, and the view no longer sticks to the top after a scrollback clear. High-DPI displays also get a fix for a cursor-position error after empty sixel images ([#560](https://github.com/gmuxapp/gmux/pull/560)).
+- **pi `--agent-dir` passthrough.** With pi 1.7+, `gmux -- pi --agent-dir <dir> list` and other subcommands run as plain commands again, instead of starting a chat with the subcommand as the prompt ([#552](https://github.com/gmuxapp/gmux/pull/552)).
+- **Session depth for scripts.** `gmux ls --json` and `GET /v1/sessions` include `depth`: `0` for a root session, one more for each level of parent. It is the same number the subagent depth limit enforces, so it also counts closed parents the sidebar no longer shows ([#542](https://github.com/gmuxapp/gmux/pull/542)).
+
+### Upgrade notes
+
+- `gmux daemon status` prints a `tailscale: …` line in place of `remote: <url>`, and `/v1/health` includes `tailscale_url` only while the host is actually reachable. Update scripts that read either.
+- Sessions that were already running keep their old runner until restarted; the daemon-side fixes apply as soon as the daemon is upgraded.
+
+### Security
+- build with Go 1.26.11 and update Go dependencies ([#558](https://github.com/gmuxapp/gmux/pull/558))
+
+### Features
+- expose session lineage depth on the session wire ([#542](https://github.com/gmuxapp/gmux/pull/542))
+- **(daemon)** surface tailscale self-reachability in daemon status ([#546](https://github.com/gmuxapp/gmux/pull/546))
+
+### Fixes
+- **(remote)** recover an expired tsnet node key, gate remote on real reachability ([#548](https://github.com/gmuxapp/gmux/pull/548))
+- **(remote)** refuse POST /v1/remote/login unless the node needs login ([#549](https://github.com/gmuxapp/gmux/pull/549))
+- **(adapter)** run pi subcommands directly when --agent-dir comes first ([#552](https://github.com/gmuxapp/gmux/pull/552))
+- **(daemon)** stop reporting a session as died when gmux wait runs during daemon startup ([#554](https://github.com/gmuxapp/gmux/pull/554))
+- **(daemon)** keep sessions started from a shell running when the shell is closed ([#553](https://github.com/gmuxapp/gmux/pull/553))
+- **(daemon)** keep one unresponsive runner from hanging startup and discovery ([#557](https://github.com/gmuxapp/gmux/pull/557))
+- **(web)** update xterm.js to 6.1.0-beta.340 ([#560](https://github.com/gmuxapp/gmux/pull/560))
+
+---
 ## v2.1.2 - 2026-10-06
 
 - **Scrolling works in fullscreen pi.** pi 1.0 runs fullscreen and handles the mouse wheel itself; gmux now restores its mouse modes when you open, switch to, or reload a session, so the wheel scrolls the transcript instead of cycling prompt history ([#538](https://github.com/gmuxapp/gmux/pull/538)).
