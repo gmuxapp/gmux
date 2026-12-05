@@ -338,6 +338,14 @@ func TestWaitsDoNotReadUnpublishedViewAsDeath(t *testing.T) {
 			t.Fatalf("got %+v timedOut=%v; want a timeout", r, timedOut)
 		}
 	})
+	// The other half of the contract: once a view exists, absence from it
+	// IS the session being gone, and must still resolve as died.
+	t.Run("send wait dies when a published view lacks the session", func(t *testing.T) {
+		r, timedOut := awaitTurnCentral(context.Background(), publishedEmptyView(), make(chan sessioncoord.Outcome), "s", time.After(time.Second))
+		if timedOut || r.Reason != "died" || r.Cause != causeRunnerDied {
+			t.Fatalf("got %+v timedOut=%v; want died/runner_died", r, timedOut)
+		}
+	})
 	t.Run("send wait still resolves from outcomes", func(t *testing.T) {
 		ch := make(chan sessioncoord.Outcome, 2)
 		ch <- outcome("s", true, boolp(true), nil)
@@ -371,16 +379,24 @@ func TestWaitsDoNotReadUnpublishedViewAsDeath(t *testing.T) {
 			t.Fatalf("code=%d body=%s; want 408", rec.Code, rec.Body.String())
 		}
 	})
+	t.Run("wait dies when a published view lacks the session", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		handleWaitCentral(rec, httptest.NewRequest(http.MethodPost, "/wait?timeout=2", nil), boot, publishedEmptyView(), "s", dir)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cause":"runner_died"`) {
+			t.Fatalf("code=%d body=%s; want 200 runner_died", rec.Code, rec.Body.String())
+		}
+	})
 	t.Run("wait resolves once the view is published", func(t *testing.T) {
 		f := newSSEFanout()
 		exit := 0
 		published := make(chan struct{})
 		go func() {
 			defer close(published)
-			// Publish after the handler's first look has (very likely) found
-			// no view, so the re-poll is what resolves it. Either ordering
-			// must give the same verdict; this one exercises the fix.
-			time.Sleep(100 * time.Millisecond)
+			// Publish only after the first 500ms re-poll has found no view,
+			// so that re-poll must take the "nothing observed" branch and a
+			// later one resolves. The old code answered died on that first
+			// re-poll.
+			time.Sleep(700 * time.Millisecond)
 			f.BroadcastFrames(wire.Frames{Sessions: &wire.SessionsPayload{Sessions: []wire.Session{{ID: "s", ExitCode: &exit, StartedAt: "x", Status: &wire.Status{Active: false}}}}})
 		}()
 		rec := httptest.NewRecorder()
@@ -390,4 +406,11 @@ func TestWaitsDoNotReadUnpublishedViewAsDeath(t *testing.T) {
 			t.Fatalf("code=%d body=%s; want idle/completed", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+// publishedEmptyView is a composed view that exists and holds no sessions.
+func publishedEmptyView() *sseFanout {
+	f := newSSEFanout()
+	f.BroadcastFrames(wire.Frames{Sessions: &wire.SessionsPayload{Sessions: []wire.Session{}}})
+	return f
 }
