@@ -78,7 +78,7 @@ jobs:
         run: echo "Nothing to do; reporting status check as green."
 
       - if: steps.event.outputs.mode == 'regen'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Always check out main: version.sh's bullets must reflect
           # commits on main, not whatever pull_request ref the event
@@ -88,7 +88,7 @@ jobs:
 
       - if: steps.event.outputs.mode == 'regen'
         name: Install git-cliff
-        uses: taiki-e/install-action@97a5807a604e12de3a13b52d868ebecaeeea757c # v2.75.4
+        uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
         with:
           tool: git-cliff
 
@@ -130,7 +130,7 @@ jobs:
       - if: steps.event.outputs.mode == 'regen' && steps.regen.outputs.version != ''
         name: Create or update release PR
         id: create-pr
-        uses: peter-evans/create-pull-request@c0f553fe549906ede9cf27b5156039d195d2ece0 # v8
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           commit-message: "release: ${{ steps.regen.outputs.version }}"
           title: "release: ${{ steps.regen.outputs.version }}"
