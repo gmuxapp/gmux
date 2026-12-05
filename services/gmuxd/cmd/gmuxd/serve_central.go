@@ -1912,8 +1912,11 @@ func handleWaitCentral(w http.ResponseWriter, r *http.Request, boot *Bootstrap, 
 				return
 			}
 		case <-ticker.C:
-			cur, ok := visibleSession(fanout.Current().Sessions, sessionID)
+			cur, ok, published := viewSession(fanout, sessionID)
 			if !ok {
+				if !published {
+					continue // no composed view yet: nothing observed
+				}
 				writeWaitConclusion(w, r, boot, sessionID, diedConclusion(), runnerLossClose(retainedTurnFrame(boot, sessionID)), anchorOrdinal)
 				return
 			}
@@ -2181,10 +2184,12 @@ func awaitTurnCentral(ctx context.Context, fanout *sseFanout, outcomes <-chan se
 		}
 		return waitConclusion{}, false
 	}
-	if cur, ok := visibleSession(fanout.Current().Sessions, sessionID); !ok {
+	if cur, ok, published := viewSession(fanout, sessionID); ok {
+		if verdict, done := check(legacySessionFromWire(cur)); done {
+			return verdict, false
+		}
+	} else if published {
 		return diedConclusion(), false
-	} else if verdict, done := check(legacySessionFromWire(cur)); done {
-		return verdict, false
 	}
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
@@ -2208,8 +2213,11 @@ func awaitTurnCentral(ctx context.Context, fanout *sseFanout, outcomes <-chan se
 				return verdict, false
 			}
 		case <-ticker.C:
-			cur, ok := visibleSession(fanout.Current().Sessions, sessionID)
+			cur, ok, published := viewSession(fanout, sessionID)
 			if !ok {
+				if !published {
+					continue // no composed view yet: nothing observed
+				}
 				return diedConclusion(), false
 			}
 			if verdict, done := check(legacySessionFromWire(cur)); done {

@@ -258,6 +258,18 @@ func visibleSession(payload *wire.SessionsPayload, id string) (wire.Session, boo
 	return wire.Session{}, false
 }
 
+// viewSession looks a session up in the composed view and also reports
+// whether there is a view to look in. The local control plane binds while
+// startup convergence is still running (#521), and until the composer
+// publishes its first sessions payload the view is empty. Absence from an
+// empty view says nothing about the session, so a wait must not read it as
+// the session being gone.
+func viewSession(f *sseFanout, id string) (s wire.Session, found, published bool) {
+	payload := f.Current().Sessions
+	s, found = visibleSession(payload, id)
+	return s, found, payload != nil
+}
+
 func sessionLastActiveWire(s wire.Session) string {
 	if s.LastOutputAt != "" {
 		return s.LastOutputAt
