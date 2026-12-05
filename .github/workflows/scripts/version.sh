@@ -21,7 +21,9 @@
 #     BREAKING CHANGE:      Breaking   major
 #
 # Refactor, chore, ci, test, style, build, and revert are skipped
-# entirely. See cliff.toml for the full parser rules.
+# entirely. See cliff.toml for the full parser rules. A commit that an
+# unreleased revert undoes is skipped too, so it neither shows up in
+# the bullets nor counts toward the bump (see "Hide reverted commits").
 #
 # Inputs (env):
 #   PROSE         optional release prose (markdown). When empty, the
@@ -130,7 +132,7 @@ fi
 # Prevents the workflow from re-triggering after merging a release PR
 # or after a `chore(release):` follow-up. Release commits are produced
 # by peter-evans/create-pull-request with the exact `release: vX.Y.Z`
-# subject line (and a `(#N)` suffix once rebase-merged).
+# subject line (and a `(#N)` suffix once squash-merged).
 
 head_msg=$(git log -1 --format='%s')
 if [[ "$head_msg" =~ ^release:\ v[0-9] ]]; then
@@ -152,15 +154,156 @@ fi
 # there's at least one commit in a Features, Fixes, Breaking, or
 # Security group.
 
-context=$(git-cliff --unreleased --bump --context)
+# Latest release tag reachable from HEAD, the same boundary git-cliff's
+# --unreleased uses.
+last_tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null) || last_tag=""
+if [[ -n "$last_tag" ]]; then
+  unreleased_range="${last_tag}..HEAD"
+else
+  unreleased_range="HEAD"
+fi
+last_tag="${last_tag:-v0.0.0}"
+
+# ── Hide reverted commits ──
+#
+# cliff.toml skips revert commits, but the commit a revert undoes
+# would still be listed and would still count toward the bump.
+# git-cliff cannot pair a revert with its target, so we find the
+# targets here and pass them to git-cliff as --skip-commit.
+#
+# The repo squash-merges: the subject is the PR title plus " (#M)",
+# the body is the PR body. A revert is a commit whose subject starts
+# with `revert:` (any scope, optional `!`), `Revert "` (GitHub's Revert
+# button, git revert) or `Reapply "` (git reverting a `Revert "…"`).
+# Its targets, where #N means the unreleased commit whose subject ends
+# in "(#N)":
+#
+#   1. If the body names any: every #N on lines that hold only
+#      `Reverts` and refs (`Reverts gmuxapp/gmux#2`, the Revert
+#      button's line; `Reverts #4 and #5`), and the SHA on lines
+#      starting `This reverts commit <sha>` (git's trailer). The body
+#      is then authoritative and the subject is ignored.
+#   2. Otherwise the (#K) that ends the subject once the commit's own
+#      trailing (#M) is dropped: `revert: x (#544) (#545)` → #544,
+#      `Reapply "feat: x (#12)" (#13) (#14)` → #13. An #N anywhere
+#      else in the subject is never a target.
+#
+# Anything else is prose. When in doubt nothing is hidden: a stray
+# bullet is visible in the release PR, a hidden one is silently lost.
+#
+# Commits are walked newest first, and a revert that has already been
+# hidden is skipped, so reverting a revert (or a Reapply) re-lands the
+# original. Targets outside the unreleased range are ignored:
+# reverting an already released commit hides the revert and says
+# nothing in the changelog.
+#
+# Uses no bash 4 features so the script still runs under macOS's bash.
+
+revert_subject_re='^(revert(\([^)]*\))?!?:|Revert "|Reapply ")'
+
+# "sha<TAB>subject" for every unreleased commit, newest first.
+unreleased=$(git log --format='%H%x09%s' "$unreleased_range")
+
+# Failures below are passed up explicitly (`|| return 1`): these
+# functions run inside `$(…) || exit 1`, where bash ignores `set -e`,
+# and a git error must fail the run rather than read as "nothing was
+# reverted".
+
+# pr_commits N: unreleased commits whose subject ends in "(#N)".
+pr_commits() {
+  awk -F'\t' -v suffix="(#$1)" '
+    length($2) >= length(suffix) && substr($2, length($2) - length(suffix) + 1) == suffix { print $1 }
+  ' <<<"$unreleased"
+}
+
+# resolve_commits TOKEN...: full SHA of each token that names an
+# unreleased commit. A token that names nothing (or not a commit) is
+# skipped quietly: cat-file says "missing" and still exits 0. A git
+# failure returns 1.
+resolve_commits() {
+  local resolved
+  [[ $# -gt 0 ]] || return 0
+  resolved=$(printf '%s^{commit}\n' "$@" | git cat-file --batch-check='%(objectname) %(objecttype)') || return 1
+  awk -F'\t' '
+    NR == FNR { if ($2 == "commit") ok[$1] = 1; next }
+    ($1 in ok) { print $1 }
+  ' FS=' ' <(printf '%s\n' "$resolved") FS='\t' <(printf '%s\n' "$unreleased")
+}
+
+# revert_targets SUBJECT BODY: unreleased commits this revert undoes.
+revert_targets() {
+  local subject="$1" body="$2" prs shas n
+  body=$(tr -d '\r' <<<"$body") || return 1
+  # A Reverts line must hold nothing but refs: "Reverts gmuxapp/gmux#2",
+  # "Reverts #4 and #5". Prose such as "Reverts the squash of #544"
+  # (or a ref to another repo) names nothing.
+  prs=$(awk '
+    /^Reverts[ \t]/ {
+      refs = substr($0, 8)
+      gsub(/gmuxapp\/gmux#/, "#", refs)
+      rest = refs
+      gsub(/#[0-9]+|,|&|\.|and|[ \t]/, "", rest)
+      if (rest != "") next
+      gsub(/[^0-9]+/, " ", refs)
+      n = split(refs, nums, " ")
+      for (i = 1; i <= n; i++) print nums[i]
+    }
+  ' <<<"$body") || return 1
+  # git writes its trailer at the start of a line; the phrase quoted
+  # mid-line in prose is not a target.
+  shas=$(awk '
+    /^This reverts commit [0-9a-f]/ {
+      sha = $4
+      sub(/[^0-9a-f].*$/, "", sha)
+      if (length(sha) >= 7 && length(sha) <= 40) print sha
+    }
+  ' <<<"$body") || return 1
+  if [[ -z "$prs" && -z "$shas" ]]; then
+    # The (#K) ending the subject once its own trailing (#M) is dropped.
+    prs=$(awk '{
+      sub(/[ \t]*\(#[0-9]+\)$/, "")
+      if (match($0, /\(#[0-9]+\)$/)) print substr($0, RSTART + 2, RLENGTH - 3)
+    }' <<<"$subject") || return 1
+  fi
+  for n in $prs; do
+    pr_commits "$n" || return 1
+  done
+  # shellcheck disable=SC2086 # one token per word
+  resolve_commits $shas || return 1
+}
+
+# reverted_commits: unreleased commits to skip, one SHA per line.
+reverted_commits() {
+  local hidden="" sha subject body targets target
+  while IFS=$'\t' read -r sha subject; do
+    [[ -n "$sha" ]] || continue
+    if grep -qx "$sha" <<<"$hidden"; then continue; fi
+    [[ "$subject" =~ $revert_subject_re ]] || continue
+    body=$(git log -1 --format=%b "$sha") || return 1
+    targets=$(revert_targets "$subject" "$body") || return 1
+    for target in $targets; do
+      if [[ "$target" != "$sha" ]]; then hidden+="$target"$'\n'; fi
+    done
+  done <<<"$unreleased"
+  printf '%s' "$hidden" | awk 'NF && !seen[$0]++'
+}
+
+skips=$(reverted_commits) || { echo "error: could not resolve reverted commits" >&2; exit 1; }
+skip_args=()
+while IFS= read -r sha; do
+  if [[ -n "$sha" ]]; then
+    line=$(git log -1 --format='%h %s' "$sha")
+    echo "Skipping reverted commit: $line" >&2
+    skip_args+=(--skip-commit "$sha")
+  fi
+done <<<"$skips"
+
+context=$(git-cliff --unreleased --bump --context ${skip_args[@]+"${skip_args[@]}"})
 releasable_count=$(echo "$context" | jq '
   if length == 0 then 0
   else [.[0].commits[] | select(.group | test("Features|Fixes|Breaking|Security"))] | length
   end
 ')
-
-last_tag=$(git tag -l 'v*' | sort -V | tail -1)
-last_tag="${last_tag:-v0.0.0}"
 
 if [[ "${releasable_count:-0}" -eq 0 ]]; then
   echo "No releasable commits since ${last_tag}." >&2
@@ -171,10 +314,10 @@ new_version=$(echo "$context" | jq -r '.[0].version')
 
 # ── Enrich commits with PR links ──
 #
-# GitHub does not append "(#N)" to commit subjects for rebase merges
-# (only squash merges get that). We use the GitHub API to resolve each
-# commit's PR number and inject markdown links into the raw_message
-# before rendering.
+# Squash merges append "(#N)" to the subject; cliff.toml links those.
+# For a commit without the suffix (pushed directly, or from before the
+# repo went squash-only) we use the GitHub API to resolve its PR number
+# and inject a markdown link into the raw_message before rendering.
 
 enrich_context() {
   local ctx_file="$1"

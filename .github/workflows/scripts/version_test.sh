@@ -39,12 +39,23 @@ bump_score() {
   echo "$pass $fail" > "$SCOREBOARD"
 }
 
+# On failure, print the whole actual value and the whole output of the
+# last version.sh run in the current directory (see run_script), so a
+# failure in CI can be diagnosed from the log alone.
+show_last_run() {
+  if [[ -f .version.out ]]; then
+    echo "    last version.sh output (exit $(cat .version.status 2>/dev/null)):"
+    sed 's/^/    | /' .version.out
+  fi
+}
+
 assert_eq() {
   if [[ "$2" == "$3" ]]; then echo "  ✓ $1"; bump_score pass
   else
     echo "  ✗ $1"
     echo "    expected: $(printf %q "$2")"
     echo "    actual:   $(printf %q "$3")"
+    show_last_run
     bump_score fail
   fi
 }
@@ -54,7 +65,9 @@ assert_contains() {
   else
     echo "  ✗ $1"
     echo "    expected to contain: $2"
-    echo "    actual (first 200 chars): ${3:0:200}"
+    echo "    actual:"
+    sed 's/^/    | /' <<<"$3"
+    show_last_run
     bump_score fail
   fi
 }
@@ -64,6 +77,9 @@ assert_not_contains() {
   else
     echo "  ✗ $1"
     echo "    expected NOT to contain: $2"
+    echo "    actual:"
+    sed 's/^/    | /' <<<"$3"
+    show_last_run
     bump_score fail
   fi
 }
@@ -107,11 +123,17 @@ EOF
 
 # Unset CI so version.sh's "fail loudly in CI when GITHUB_TOKEN missing"
 # branch doesn't trip the test runner.
+# The output and exit status are also kept in .version.out and
+# .version.status for show_last_run; the run's status is returned.
 run_script() {
   local tmp="$1" arg="${2:-}"
   (
     cd "$tmp"
-    CI= bash .github/workflows/scripts/version.sh ${arg:+"$arg"} 2>&1
+    CI= bash .github/workflows/scripts/version.sh ${arg:+"$arg"} > .version.out 2>&1
+    status=$?
+    echo "$status" > .version.status
+    cat .version.out
+    exit "$status"
   )
 }
 
@@ -127,12 +149,32 @@ run_with_prose() {
   local tmp="$1" prose="$2"
   (
     cd "$tmp"
-    CI= PROSE="$prose" bash .github/workflows/scripts/version.sh 2>&1
+    CI= PROSE="$prose" bash .github/workflows/scripts/version.sh > .version.out 2>&1
+    status=$?
+    echo "$status" > .version.status
+    cat .version.out
+    exit "$status"
   )
 }
 
+# commit SUBJECT [extra git-commit args, e.g. -m BODY]
 commit() {
-  git -c commit.gpgsign=false commit --allow-empty --quiet -m "$1"
+  git -c commit.gpgsign=false commit --allow-empty --quiet -m "$1" "${@:2}"
+}
+
+# head_sha [rev-parse flags]: HEAD's SHA, for citing in a later commit.
+# A failed lookup must not quietly write a malformed message (which
+# would look like a pipeline bug), so it fails the test loudly; callers
+# use `x=$(head_sha) || exit 1`.
+head_sha() {
+  local sha
+  if sha=$(git rev-parse "$@" HEAD) && [[ -n "$sha" ]]; then
+    echo "$sha"
+  else
+    echo "  ✗ git rev-parse $* HEAD failed in $PWD" >&2
+    bump_score fail
+    return 1
+  fi
 }
 
 # ── Test: docs / chore alone do not trigger a release ──
@@ -252,6 +294,327 @@ echo "breaking (release) commit still surfaces:"
   changelog=$(cat apps/website/src/content/docs/changelog.mdx)
   assert_contains "breaking release commit in Breaking section" "### Breaking"      "$changelog"
   assert_contains "breaking release commit body present"        "rename WEBHOOK_URL" "$changelog"
+)
+
+# ── Test: reverted commits are hidden along with their revert ──
+#
+# cliff.toml skips revert commits, but the commit a revert undoes must
+# not be announced (or bump the version) either. Regression: v2.2.0's
+# release PR listed #544 although #545 had reverted it.
+#
+# The repo squash-merges: subject = PR title + " (#M)", body = PR body.
+# PR titles carry no "(#N)" of their own, so the shapes main really
+# sees are:
+#
+#   revert: <title> (#N) (#M)          hand-titled revert, like #545
+#   Revert "<title>" (#M)              GitHub's Revert button; body
+#                                      "Reverts gmuxapp/gmux#N"
+#   Reapply "<rest of revert subject>" (#M)
+#                                      git reverting a `Revert "…"`;
+#                                      keeps that subject verbatim
+#   This reverts commit <sha>.         git's trailer, if it survives
+#
+# Contract: a body that names targets ("Reverts …#N" lines, git's
+# trailer) is authoritative. Otherwise the (#K) ending the subject,
+# after dropping the commit's own (#M), is the target. Nothing else
+# counts; when in doubt nothing is hidden.
+
+# changelog_after REPO: run version.sh and print the changelog.
+changelog_after() {
+  run_script "$1" >/dev/null
+  cat "$1/apps/website/src/content/docs/changelog.mdx"
+}
+
+echo ""
+echo "Reverted commits:"
+(
+  # #545's real shape: target in the title, body is free prose.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "fix: keep me (#3)"
+  commit "feat(daemon): surface peer-link health (#4)"
+  commit "revert: peer-link health + diagnostics (#4) (#5)" -m "Too complex for a patch release."
+
+  assert_eq "reverted feat does not bump minor" "v1.0.1" "$(run_version "$tmp" --dry-run)"
+  changelog=$(changelog_after "$tmp")
+  assert_contains     "unrelated fix still listed"          "keep me"          "$changelog"
+  assert_not_contains "revert: <title> (#N) target hidden"  "peer-link health" "$changelog"
+)
+(
+  # GitHub's Revert button: the title has no #N, the body names it.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: kept feature (#1)"
+  commit "feat: button feature (#2)"
+  commit 'Revert "feat: button feature" (#3)' -m "Reverts gmuxapp/gmux#2"
+
+  changelog=$(changelog_after "$tmp")
+  assert_contains     "unreverted feat still listed" "kept feature"   "$changelog"
+  assert_not_contains "Revert button target hidden"  "button feature" "$changelog"
+)
+(
+  # PR bodies edited in the browser can carry CRLF line endings.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: button feature (#2)"
+  commit 'Revert "feat: button feature" (#3)' --cleanup=verbatim -m $'Reverts gmuxapp/gmux#2\r\n\r\nBroke the build.\r'
+
+  assert_not_contains "CRLF Reverts line still counts" "button feature" "$(changelog_after "$tmp")"
+)
+(
+  # A Reverts line that is prose, or names another repo, names nothing;
+  # the subject's (#K) is used instead.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: other repo number (#5)"
+  commit "feat: target feature (#6)"
+  commit "revert: target feature (#6) (#7)" -m $'Reverts vercel/next.js#5\nReverts the squash of #6; #5 stays.'
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "prose Reverts line: subject target hidden" "target feature"     "$changelog"
+  assert_contains     "foreign-repo/prose #5 not hidden"          "other repo number"  "$changelog"
+)
+(
+  # Without the body line the button's title names nothing: keep it.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: button feature (#2)"
+  commit 'Revert "feat: button feature" (#3)' -m "Didn't work out."
+
+  assert_contains "nameless revert hides nothing" "button feature" "$(changelog_after "$tmp")"
+)
+(
+  # Every #N on a Reverts line counts.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "fix: keep me (#3)"
+  commit "feat: first half (#4)"
+  commit "feat: second half (#5)"
+  commit "revert: drop both halves (#6)" -m "Reverts #4 and #5"
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "'Reverts #4 and #5' hides #4" "first half"  "$changelog"
+  assert_not_contains "'Reverts #4 and #5' hides #5" "second half" "$changelog"
+)
+(
+  # git's trailer, full or short SHA; a fully reverted history is no release.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: only change"
+  sha=$(head_sha) || exit 1
+  commit "revert: only change" -m "This reverts commit $sha."
+  assert_contains "fully reverted history is a no-op release" "No releasable commits" "$(run_script "$tmp")"
+
+  commit "fix: second change"
+  sha=$(head_sha --short) || exit 1
+  commit "revert: second change" -m "This reverts commit $sha."
+  assert_contains "short-SHA trailer: still a no-op release" "No releasable commits" "$(run_script "$tmp")"
+)
+(
+  # Revert button on a button revert re-lands the original.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: relanded feature (#8)"
+  commit 'Revert "feat: relanded feature" (#9)' -m "Reverts gmuxapp/gmux#8"
+  commit 'Revert "Revert "feat: relanded feature"" (#10)' -m "Reverts gmuxapp/gmux#9"
+
+  assert_eq "button re-land bumps minor" "v1.1.0" "$(run_version "$tmp" --dry-run)"
+  assert_contains "button re-land listed" "relanded feature" "$(changelog_after "$tmp")"
+)
+(
+  # Revert button on #545's shape re-lands #4 (reviewer's blocker 1).
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat(daemon): surface peer-link health (#4)"
+  commit "revert: peer-link health + diagnostics (#4) (#5)" -m "Too complex for a patch release."
+  commit 'Revert "revert: peer-link health + diagnostics (#4)" (#11)' -m "Reverts gmuxapp/gmux#5"
+
+  assert_contains "button re-land of a #545-style revert listed" "peer-link health" "$(changelog_after "$tmp")"
+)
+(
+  # git >= 2.43 names a revert of a revert `Reapply "…"` (local history,
+  # trailers intact).
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: reapplied feature"
+  orig=$(head_sha) || exit 1
+  commit 'Revert "feat: reapplied feature"' -m "This reverts commit $orig."
+  rev=$(head_sha) || exit 1
+  commit 'Reapply "feat: reapplied feature"' -m "This reverts commit $rev."
+
+  assert_contains "Reapply (git trailer) re-lands" "reapplied feature" "$(changelog_after "$tmp")"
+)
+for reapply_body in "Reverts gmuxapp/gmux#13" "Fixed now, bringing it back."; do
+  (
+    # git keeps the revert's subject verbatim, so a squashed Reapply of
+    # `Revert "feat: x (#12)" (#13)` ends in "(#13) (#14)" (blocker 2).
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    make_repo "$tmp"; cd "$tmp"
+    commit "feat: reapplied feature (#12)"
+    commit 'Revert "feat: reapplied feature (#12)" (#13)' -m "Reverts gmuxapp/gmux#12"
+    commit 'Reapply "feat: reapplied feature (#12)" (#13) (#14)' -m "$reapply_body"
+
+    assert_eq "squashed Reapply ($reapply_body): bumps minor" "v1.1.0" "$(run_version "$tmp" --dry-run)"
+    assert_contains "squashed Reapply ($reapply_body): re-lands" "reapplied feature" "$(changelog_after "$tmp")"
+  )
+done
+(
+  # Reverting the Reapply hides the original again.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "fix: keep me (#11)"
+  commit "feat: reapplied feature (#12)"
+  commit 'Revert "feat: reapplied feature (#12)" (#13)' -m "Reverts gmuxapp/gmux#12"
+  commit 'Reapply "feat: reapplied feature (#12)" (#13) (#14)' -m "Reverts gmuxapp/gmux#13"
+  commit 'Revert "Reapply "feat: reapplied feature (#12)" (#13)" (#15)' -m "Reverts gmuxapp/gmux#14"
+
+  assert_eq "revert of a Reapply: patch only" "v1.0.1" "$(run_version "$tmp" --dry-run)"
+  assert_not_contains "revert of a Reapply hides the original" "reapplied feature" "$(changelog_after "$tmp")"
+)
+(
+  # An (#N) in the middle of a title is never a target.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "fix: the original fix (#40)"
+  commit "feat: port the (#40) fix to windows (#41)"
+  commit "revert: port the (#40) fix to windows (#41) (#42)"
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "revert of #41 hides #41"           "fix to windows"    "$changelog"
+  assert_contains     "mid-title (#40) in #41 not hidden" "the original fix"  "$changelog"
+)
+(
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "fix: the original fix (#40)"
+  commit "feat: port the (#40) fix to windows (#41)"
+  commit "revert: the original fix (#40) (#43)"
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "revert of #40 hides #40"                   "the original fix" "$changelog"
+  assert_contains     "#41, which mentions (#40), stays listed"   "fix to windows"   "$changelog"
+)
+(
+  # A body that names a target overrides the title's (#K).
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: first attempt (#30)"
+  commit "feat: second attempt (#31)"
+  commit "revert: second attempt, keep the first (#30) (#32)" -m "Reverts gmuxapp/gmux#31"
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "body target hidden"          "second attempt (" "$changelog"
+  assert_contains     "title (#K) ignored when body names one" "first attempt"   "$changelog"
+)
+(
+  # Only the (#K) ending the title counts: "superseded by #7" is prose.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: thing (#4)"
+  commit "feat: better thing (#7)"
+  commit "revert: thing (#4), superseded by #7 (#8)" -m "Reverts gmuxapp/gmux#4"
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "'superseded by #7' revert hides #4" "- thing (" "$changelog"
+  assert_contains     "'superseded by #7' keeps #7"        "better thing" "$changelog"
+)
+(
+  # Same title, no body line: the title doesn't end in a target, so
+  # nothing is hidden (a stray bullet beats a silent loss).
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: thing (#4)"
+  commit "feat: better thing (#7)"
+  commit "revert: thing (#4), superseded by #7 (#8)"
+
+  changelog=$(changelog_after "$tmp")
+  assert_contains "ambiguous title keeps #7" "better thing" "$changelog"
+  assert_contains "ambiguous title keeps #4" "- thing (" "$changelog"
+)
+(
+  # A revert's prose may cite other commits; only its target is hidden.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: cited feature (#15)"
+  cited=$(head_sha --short=8) || exit 1
+  commit "feat: target feature (#16)"
+  target=$(head_sha --short=8) || exit 1
+  commit "revert: target feature (#16) (#17)" -m "Reverts the squash of #16 (\`$target\`). Its follow-up \`$cited\` (merged as $cited) and #15 stay."
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "revert target hidden"                       "target feature" "$changelog"
+  assert_contains     "SHA and #N cited in a revert's prose stay listed" "cited feature" "$changelog"
+)
+(
+  # Only revert commits hide anything.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: cited feature (#18)"
+  sha=$(head_sha) || exit 1
+  commit "fix: follow-up to #18 (#19)" -m "This reverts commit $sha."
+
+  assert_contains "a fix citing a commit leaves it listed" "cited feature" "$(changelog_after "$tmp")"
+)
+(
+  # git writes its trailer at the start of a line; prose quoting the
+  # phrase mid-line names nothing.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: quoted feature (#22)"
+  sha=$(head_sha) || exit 1
+  commit "revert: drop the experiment (#23)" -m "Plain git would have said This reverts commit $sha. here."
+
+  assert_contains "mid-line 'This reverts commit' names nothing" "quoted feature" "$(changelog_after "$tmp")"
+)
+for broken in lookup body; do
+  (
+    # A git failure while resolving reverts must fail the run, not read
+    # as "nothing was reverted" and list the reverted commit. The fake
+    # git fails the target lookup (cat-file, or rev-parse --verify in
+    # older versions of the script) or the read of a revert's body.
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    make_repo "$tmp"; cd "$tmp"
+    commit "fix: keep me (#24)"
+    commit "feat: reverted feature (#25)"
+    sha=$(head_sha) || exit 1
+    commit "revert: reverted feature (#26)" -m "This reverts commit $sha."
+
+    mkdir -p "$tmp/fakebin"
+    {
+      echo '#!/usr/bin/env bash'
+      echo "real_git='$(command -v git)'"
+      echo "broken='$broken'"
+      echo 'case "$broken:$*" in'
+      echo '  lookup:cat-file*|lookup:"rev-parse --verify"*|body:"log -1 --format=%b"*)'
+      echo '    echo "fatal: injected failure" >&2; exit 128 ;;'
+      echo 'esac'
+      echo 'exec "$real_git" "$@"'
+    } > "$tmp/fakebin/git"
+    chmod +x "$tmp/fakebin/git"
+
+    PATH="$tmp/fakebin:$PATH" run_script "$tmp" >/dev/null; status=$?
+    changelog=$(cat apps/website/src/content/docs/changelog.mdx)
+    if [[ $status -ne 0 ]]; then
+      echo "  ✓ failing git ($broken) fails the run (exit $status)"; bump_score pass
+    else
+      echo "  ✗ failing git ($broken) fails the run (exit 0)"; show_last_run; bump_score fail
+    fi
+    assert_not_contains "failing git ($broken): changelog untouched" "reverted feature" "$changelog"
+  )
+done
+(
+  # Reverting an already released commit says nothing in the changelog
+  # (documented limitation): the target is outside the range.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: released feature (#20)"
+  git tag v1.1.0
+  sha=$(head_sha) || exit 1
+  commit "revert: released feature (#20) (#21)" -m "This reverts commit $sha."
+
+  output=$(run_script "$tmp")
+  assert_contains     "revert of a released commit is no release" "No releasable commits"    "$output"
+  assert_not_contains "released target is not reported as skipped" "Skipping reverted commit" "$output"
 )
 
 # ── Test: cliff.toml smoke test ──

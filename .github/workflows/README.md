@@ -39,10 +39,15 @@ Commit prefixes determine release behavior:
 - `feat!: ...` / `fix!: ...` / `security!: ...` / `BREAKING CHANGE:` footer → major version bump, **Breaking** section
 - `docs: ...` → **Docs** section, no bump on its own (appears in the next release if one is triggered)
 - Everything else (`ci:`, `refactor:`, `chore:`, `test:`, `style:`, `build:`, `revert:`) → skipped entirely
+- A commit undone by an unreleased revert is skipped too: no bullet, no bump. A revert is a commit whose subject starts with `revert:`, `Revert "` or `Reapply "`. Its targets ("#N" = the unreleased commit whose subject ends in `(#N)`):
+  - If the body names any, only those: every #N on lines that hold nothing but `Reverts` and refs (`Reverts gmuxapp/gmux#N`, which GitHub's Revert button writes into the PR body and squash merging keeps; `Reverts #4 and #5`), and the SHA after `This reverts commit`.
+  - Otherwise the `(#K)` ending the subject once the revert's own `(#M)` is dropped: `revert: <title> (#K) (#M)`. A `#N` anywhere else in the subject or body is prose and is ignored. The button's own title, `Revert "<title>" (#M)`, names nothing.
+
+  When in doubt nothing is hidden. Reverting a revert (with the button, or git's `Reapply "…"`) re-lands the original; reverting that again hides it again. A revert of a revert that names no target, such as `Reapply "feat: x (#12)"` with no PR suffix or a button revert whose body line was deleted, leaves the original hidden, which is why the `Reverts gmuxapp/gmux#N` body line matters. Reverting a commit from an earlier release says nothing in the changelog. See AGENTS.md for how to title a revert PR.
 
 Scopes are optional but encouraged for monorepo areas. Use `feat(peering): ...`, `fix(web): ...`, `docs(cli): ...`, etc. The scope appears as a bold tag in the changelog bullet: `- **(peering)** reconnect after system sleep`. Unscoped commits render without the tag.
 
-Because we use **rebase merge** (not squash merge), every atomic commit on a feature branch lands on `main` as-is. Each commit must follow conventional commits because they all become changelog material.
+PRs are **squash-merged**: each PR lands on `main` as one commit whose subject is the PR title (GitHub appends ` (#N)`) and whose body is the PR body. The PR title is therefore the changelog bullet. Commits on the PR branch must still be conventional (`pr-title.yml` checks them), but they don't reach `main`.
 
 ### 2. Regen phase (push to main, or release-PR edited)
 
@@ -52,7 +57,7 @@ Because we use **rebase merge** (not squash merge), every atomic commit on a fea
    - `skip` for non-`release/next` PRs (early-exits, status check stays green so branch protection isn't broken for normal PRs).
    - `noop` for events sent by the `github-actions[bot]` (the workflow's own force-push). Status check still goes green on the new SHA, breaking the loop.
    - `regen` otherwise.
-2. Reads existing prose (if any) from the open `release/next` PR body, between the `<!-- prose-start -->` and `<!-- prose-end -->` markers.
+2. Reads existing prose (if any) from the open `release/next` PR body, between the `<!-- prose-start -->` and `<!-- prose-end -->` markers. Only an open PR from this repo counts: a new release PR starts with empty prose, the prose of a merged or closed release PR is not carried forward, and a fork PR whose branch is also named `release/next` is ignored.
 3. `version.sh` exits early if HEAD is a release commit (loop prevention) or there are no releasable commits.
 4. [git-cliff](https://git-cliff.org/) scans commits between the last `v*` tag and HEAD and computes the next version (semver bump from the highest-impact commit).
 5. The script writes:
@@ -124,9 +129,9 @@ Two mechanisms prevent infinite workflow loops:
 
 ### Merge strategy
 
-The repo uses **rebase merge** for feature PRs (Settings → General → Pull Requests). This preserves atomic commit history on `main` so git-cliff can read each commit individually. Squash merge would collapse a PR into a single commit and lose the structured history.
+The repo allows only **squash merge** (Settings → General → Pull Requests), with the PR title as the commit subject and the PR body as the commit body. git-cliff sees one commit per PR, so the PR title is the changelog bullet; the `(#N)` suffix GitHub appends becomes the PR link.
 
-The release PR (`release/next`) is also rebase-merged: it lands as a single `release: vX.Y.Z` commit on `main` containing the changelog update.
+The release PR (`release/next`) is squash-merged the same way: it lands as a single `release: vX.Y.Z (#N)` commit on `main` containing the changelog update.
 
 ## Repo settings
 

@@ -27,9 +27,9 @@ jobs:
     steps:
       # Resolve the PR head SHA explicitly so checkout pins to a commit
       # a user can browse, not the synthetic refs/pull/N/merge ref that
-      # github computes for pull_request events. With rebase-merge as the
-      # project's merge policy, the head SHA is what lands on main, so
-      # the artifact's embedded version matches what'll be released.
+      # github computes for pull_request events. The project squash-merges,
+      # so main gets a new commit rather than this SHA; the artifact's
+      # embedded version names the PR head the reviewer actually tested.
       - name: Resolve PR head
         id: pr
         env:

@@ -59,11 +59,11 @@ protect_breaking_commits = true
 split_commits = false
 
 commit_preprocessors = [
-  # Turn trailing "(#125)" into a markdown link to the PR. This handles
-  # commits that already carry the suffix (squash merges) during the
-  # --context pass. For rebase merges (which lack the suffix), version.sh
-  # resolves PR numbers via the GitHub API and injects full markdown
-  # links into the context before rendering with --from-context.
+  # Turn trailing "(#125)" into a markdown link to the PR. Squash merges
+  # (the repo's only merge method) always carry the suffix. A commit
+  # without one (pushed directly, or from before squash-only) gets its
+  # PR link from version.sh, which resolves PR numbers via the GitHub
+  # API and injects markdown links before rendering with --from-context.
   { pattern = "(?m)\\s*\\(#([0-9]+)\\)$", replace = " ([#${1}](https://github.com/gmuxapp/gmux/pull/${1}))" },
 ]
 
@@ -105,6 +105,8 @@ commit_parsers = [
   { message = "^test",                    skip = true },
   { message = "^style",                   skip = true },
   { message = "^build",                   skip = true },
+  # Reverts are hidden, and version.sh passes the commits they undo
+  # as --skip-commit so those vanish too (git-cliff can't pair them).
   { message = "^revert",                  skip = true },
 
   # Unknown types are skipped.
