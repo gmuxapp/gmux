@@ -10,7 +10,7 @@
  * normalization — see report-optimize-frontend-projections.md:
  *   n=10k  mutation  1,514 ms → ~99 ms;  n=30k  16,026 ms → ~350 ms.
  */
-import { bench, describe } from 'vitest'
+import { test } from 'vitest'
 import {
   _rawSessions, _setRawWorld, applySessionsSnapshot, familyActivityById, familyDotById, folders,
   homePartition, sessionsLoaded, sidebarActivity, sidebarSessions, unreadCount,
@@ -42,8 +42,8 @@ function readAll(): unknown {
 
 for (const n of [1000, 10000, 30000]) {
   const w = makeFixtureWorld(1234, n)
-  describe(`store projections, ${n} sessions (fixture seed=1234)`, () => {
-    bench('cold snapshot → all projections', () => {
+  test(`store projections, ${n} sessions (fixture seed=1234)`, async ({ bench }) => {
+    await bench('cold snapshot → all projections', () => {
       _setRawWorld({
         projects: w.projects, peers: w.peers, peerProjects: w.peerProjects,
         health: { hostname: 'localbox' } as never,
@@ -54,42 +54,42 @@ for (const n of [1000, 10000, 30000]) {
       // Fresh identities every iteration: a genuinely cold rebuild.
       _rawSessions.value = reencode(w.sessions)
       readAll()
-    })
+    }).run()
 
     let flip = 0
-    bench('one-session unread flip → all projections', () => {
+    await bench('one-session unread flip → all projections', () => {
       const idx = w.sessions.findIndex(s => s.id === w.mutationTargetId)
       const next = _rawSessions.value.length === n ? _rawSessions.value.slice() : w.sessions.slice()
       next[idx] = { ...next[idx], unread: (flip++ & 1) === 0, unread_token: `flip-${flip}` }
       _rawSessions.value = next
       readAll()
-    })
+    }).run()
 
     // The full protocol-3 commit seam: a re-encoded wholesale snapshot with
     // one changed row, through applySessionsSnapshot (reconciliation cost
     // included). This is what one storm frame costs the browser post-parse.
     let snapFlip = 0
-    bench('one-row flip via re-encoded snapshot commit', () => {
+    await bench('one-row flip via re-encoded snapshot commit', () => {
       const next = reencode(_rawSessions.value.length === n ? _rawSessions.value : w.sessions)
       const idx = next.findIndex(s => s.id === w.mutationTargetId)
       next[idx] = { ...next[idx], unread: (snapFlip++ & 1) === 0, unread_token: `snap-${snapFlip}` }
       applySessionsSnapshot(next)
       readAll()
-    })
+    }).run()
 
-    bench('identical re-encoded snapshot commit (no-op reconcile)', () => {
+    await bench('identical re-encoded snapshot commit (no-op reconcile)', () => {
       applySessionsSnapshot(reencode(_rawSessions.value.length === n ? _rawSessions.value : w.sessions))
       readAll()
-    })
+    }).run()
 
     // Structural churn defeats every fast path (row count changes → the
     // identity diff is null → full non-incremental rebuild). Pins that the
     // slow path did not regress under the added diff/reconcile attempts.
-    bench('one-row remove/re-add via snapshot commit (full rebuild path)', () => {
+    await bench('one-row remove/re-add via snapshot commit (full rebuild path)', () => {
       const cur = _rawSessions.value.length >= n - 1 ? _rawSessions.value : w.sessions
       const next = reencode(cur.length === n ? cur.slice(0, -1) : [...cur, w.sessions[n - 1]])
       applySessionsSnapshot(next)
       readAll()
-    })
+    }).run()
   })
 }

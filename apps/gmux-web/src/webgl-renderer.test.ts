@@ -9,16 +9,17 @@ type MockAddon = {
 const created: MockAddon[] = []
 let throwOnConstruct = false
 
+// The addon is constructed with `new`, so the mock implementation must be
+// constructible (vitest 4+ calls it with `new`): a class, not an arrow.
 vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: vi.fn().mockImplementation(() => {
-    if (throwOnConstruct) throw new Error('no webgl context')
-    let lossHandler: (() => void) | null = null
-    const addon: any = {
-      dispose: vi.fn(),
-      onContextLoss: (cb: () => void) => { lossHandler = cb },
+  WebglAddon: vi.fn(class {
+    dispose = vi.fn()
+    private lossHandler: (() => void) | null = null
+    constructor() {
+      if (throwOnConstruct) throw new Error('no webgl context')
+      created.push({ dispose: this.dispose, fireContextLoss: () => this.lossHandler?.() })
     }
-    created.push({ dispose: addon.dispose, fireContextLoss: () => lossHandler?.() })
-    return addon
+    onContextLoss(cb: () => void) { this.lossHandler = cb }
   }),
 }))
 
