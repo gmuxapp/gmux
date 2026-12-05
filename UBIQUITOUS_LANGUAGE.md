@@ -27,7 +27,7 @@ This file defines current v2 terminology. Historical ADRs may use superseded `st
 | **Register** | Coordinator operation that probes a runner, validates its generation/identity, and transactionally merges facts into the durable row and placement. | In-memory upsert |
 | **Resume** | Spawn a new runner for an existing dead session using an adapter-derived command while preserving session identity. | Rerun unconditionally |
 | **Restart** | Stop a live runner and then resume the same session. | Resume |
-| **Dismiss** | Recursively hide a launch subtree: stop live descendants, stamp `dismissed_at`, and remove placement. Rows, conversation identity, provenance, timestamps, and scrollback are retained. | Delete, forget |
+| **Dismiss** | Recursively hide a family subtree: stop live family descendants, stamp `dismissed_at`, and remove placement. The walk follows only family edges (direct parent is a semantic agent), so sessions launched from a shell or other process are not reached. Rows, conversation identity, provenance, timestamps, and scrollback are retained. | Delete, forget |
 | **Reconcile/remove** | Adapter-driven permanent removal of a retained row that is no longer resumable; surviving children are repaired/promoted. | Dismiss |
 | **Fast-exit** | A child that exits during registration. It can still become a durable dead row. | Missed session |
 
@@ -91,7 +91,7 @@ This file defines current v2 terminology. Historical ADRs may use superseded `st
 - Network peers own their project stamps; viewers never rematch those sessions into local owned projects.
 - The **parent** or **family edge** (`parent_session_id`) is the current behavioral parent; promotion severs it and reparenting replaces it.
 - The **launch parent** (`launched_from_session_id`) is immutable provenance and drives nothing automatically; the web may suggest it as a safe Return to family target.
-- Dismissing a parent recursively dismisses descendants but does not hard-delete their rows.
+- Dismissing a parent recursively dismisses its family descendants (reached through semantic-agent parents only) but does not hard-delete their rows.
 - Permanently removing a parent clears surviving direct children's parent IDs; it does not delete otherwise resumable descendants.
 - Conversation takeover is based on adapter conversation lineage/ref semantics, not slug collision.
 - `last_output_at` is the public recency field. Terminal outcome status can remain after runner death for wait/report semantics.

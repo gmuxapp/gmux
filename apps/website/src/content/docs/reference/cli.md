@@ -49,9 +49,15 @@ already inside a gmux session:
 
 | stdin | stdout | Inside `GMUX=1`? | Behavior |
 | ----- | ------ | ---------------- | -------- |
-| TTY | TTY | no | Attach interactively: forward terminal input, Ctrl-C, and resize; print no session ID. |
+| TTY | TTY | no | Attach interactively: forward terminal input, Ctrl-C, and resize; print no session ID. Closing the terminal detaches and leaves the session running. |
 | TTY | TTY | yes | Auto-detach to avoid nested PTYs; print a confirmation message on stderr (no session ID — use `gmux -d` to capture one). |
 | any other combination | any other combination | either | Headless foreground: block, stream merged PTY output to stdout, print the session ID on stderr, and propagate the child exit code. Launcher stdin is not forwarded; if data is already pending, gmux refuses before creating a session. Use `gmux send` for session input. |
+
+A session started from inside another gmux session records that session as
+its parent. Under an agent (pi, Claude, Codex) it joins the agent's family:
+it is grouped under the agent and closing the agent closes it too. Started from
+a shell or any other non-agent session, it is a root of its own and outlives
+that shell: exiting, killing, or closing the shell leaves it running.
 
 Empty harness pipes and `/dev/null` remain valid headless stdin sources. To
 explicitly discard inherited input, redirect `</dev/null`; a prefilled pipe or
@@ -801,7 +807,8 @@ gmux promote a3f20187
 ### `gmux reparent <id> <parent-id>`
 
 Move a local session under a new current parent. Family grouping, budget depth,
-recursive dismissal, and notification suppression all follow the new edge.
+recursive dismissal, and notification suppression all follow the new edge;
+grouping and recursive dismissal apply when the new parent is an agent session.
 Self-parenting, cycles, missing sessions, and peer-owned sessions are refused.
 
 ```bash

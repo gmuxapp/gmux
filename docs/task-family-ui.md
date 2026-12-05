@@ -14,6 +14,14 @@ A resolved parent relationship is a family edge when its direct parent carries
 Missing parents and children of shells, editors, or terminal helpers remain
 presentation roots and cannot be hidden accidentally.
 
+Recursive dismissal walks exactly these family edges
+(`centralstore.DismissalSubtree`, using the same semantic-agent classifier the
+wire projection uses): the dismiss route stops, the coordinator checks, and the
+store hides one scope. Closing a shell therefore never stops or hides a session
+launched from it, such as `gmux -- pi` typed at its prompt (#550). The shell
+stays recorded as that session's `parent_session_id`; only the dismissal walk
+stops there.
+
 `gmux promote <id>` severs the current edge and makes a session a root;
 `gmux reparent <id> <parent-id>` moves it under another session. The web UI
 exposes the same pair in the session's `⋮` menu ("Promote to root" /

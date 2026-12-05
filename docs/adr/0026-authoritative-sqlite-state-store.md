@@ -165,6 +165,8 @@ The motivating orchestration workflow is to launch worker sessions, launch a rev
 
 **Amendment (2026-08-27):** As with the [ADR 0009 amendment](0009-verb-first-cli-and-frozen-top-level-namespace.md), migration 00005 removed `promoted_to_root` and collapsed family behavior onto the single mutable `parent_session_id` edge. Promotion clears that edge; Return to family restores `launched_from_session_id` when valid. Presentation, ownership, dismissal, budgeting, and notification suppression now agree on that edge.
 
+**Amendment (2026-12, #550):** Recursive dismissal follows a `parent_session_id` edge only when the parent is a semantic agent, the same family-edge rule the web presentation applies ([task-family-ui](../task-family-ui.md)). A session launched from a shell records the shell as its parent but is presented as a root, and dismissing the shell had been stopping and hiding it. The edge itself is unchanged; the dismissal walk stops at non-agent parents.
+
 A parent and child derive projects independently; parentage does not override CWD/workspace matching. Dragging may reorder siblings; promotion and all reparenting rewrite `parent_session_id`.
 
 Dismissing a parent recursively dismisses descendants reachable through current `parent_session_id` edges. Permanently reconciling away a parent does not delete resumable descendants; the deletion transaction clears its direct children's parent edges and makes them genuine roots. Their own descendant edges remain intact. Deletion repair never touches `launched_from_session_id`, so launch history survives deletion of the launching session.

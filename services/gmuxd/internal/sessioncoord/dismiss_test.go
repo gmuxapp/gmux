@@ -9,15 +9,24 @@ import (
 	"github.com/gmuxapp/gmux/services/gmuxd/internal/centralstore"
 )
 
-// treeSessions builds the p → c → g launch chain plus an unrelated root x.
-// exitless controls which members look alive-at-last-run (no exit fact).
+// testSemantic is the dismissal tests' semantic-agent classifier: pi rows are
+// agents, everything else is a plain process.
+func testSemantic(s centralstore.Session) bool { return s.Adapter == "pi" }
+
+// treeSessions builds the p → c → g family chain (agents p and c, process g)
+// plus an unrelated root x. exitless controls which members look
+// alive-at-last-run (no exit fact).
 func treeSessions(exitless ...centralstore.SessionID) []centralstore.Session {
 	noExit := map[centralstore.SessionID]bool{}
 	for _, id := range exitless {
 		noExit[id] = true
 	}
+	agents := map[centralstore.SessionID]bool{"151zemtf": true, "10cel6cx": true}
 	mk := func(id centralstore.SessionID, parent centralstore.SessionID) centralstore.Session {
 		s := centralstore.Session{ID: id, Adapter: "shell", Version: 1}
+		if agents[id] {
+			s.Adapter = "pi"
+		}
 		if parent != "" {
 			p := parent
 			s.ParentSessionID = &p
@@ -34,7 +43,7 @@ func treeSessions(exitless ...centralstore.SessionID) []centralstore.Session {
 func newDismissCoord(t *testing.T, dur *fakeDurable, sink *fakeDirtySink) *Coordinator {
 	t.Helper()
 	return New(nil, newFakeClient(RunnerMeta{}), dur, sink,
-		nil, WithClock(func() centralstore.UnixMillis { return 777 }))
+		nil, WithClock(func() centralstore.UnixMillis { return 777 }), WithSemanticSessions(testSemantic))
 }
 
 func TestDismissDeadSubtreeCommitsAndPublishes(t *testing.T) {
@@ -196,7 +205,7 @@ func (d *gateDurable) ReplaceProjectCatalogAndRematch(context.Context, []central
 func (d *gateDurable) PlaceUnplacedSessions(context.Context, []centralstore.SessionID, centralstore.UnixMillis) (centralstore.MutationResult, error) {
 	return centralstore.MutationResult{}, nil
 }
-func (d *gateDurable) DismissSessionTree(_ context.Context, root centralstore.SessionID, at centralstore.UnixMillis) ([]centralstore.SessionID, centralstore.MutationResult, error) {
+func (d *gateDurable) DismissSessionTree(_ context.Context, root centralstore.SessionID, at centralstore.UnixMillis, _ func(centralstore.Session) bool) ([]centralstore.SessionID, centralstore.MutationResult, error) {
 	return d.dismiss(root, at)
 }
 func (d *gateDurable) RemoveSessionAtVersion(context.Context, centralstore.SessionID, centralstore.RowVersion) (centralstore.MutationResult, error) {
@@ -216,7 +225,7 @@ func TestDismissSerializesWithRegisterCommitWindow(t *testing.T) {
 	}
 	client := newFakeClient(RunnerMeta{Registration: centralstore.RunnerRegistration{ID: "10cel6cx", Alive: true}})
 	coord := New(nil, client, dur, &fakeDirtySink{}, nil,
-		WithClock(func() centralstore.UnixMillis { return 777 }))
+		WithClock(func() centralstore.UnixMillis { return 777 }), WithSemanticSessions(testSemantic))
 	atMutex := make(chan struct{})
 	coord.beforeDismissLock = func() { close(atMutex) }
 
@@ -266,10 +275,10 @@ type gatedLifecycleStore struct {
 	reparentEntered chan struct{}
 }
 
-func (s *gatedLifecycleStore) DismissSessionTree(ctx context.Context, root centralstore.SessionID, at centralstore.UnixMillis) ([]centralstore.SessionID, centralstore.MutationResult, error) {
+func (s *gatedLifecycleStore) DismissSessionTree(ctx context.Context, root centralstore.SessionID, at centralstore.UnixMillis, familyParent func(centralstore.Session) bool) ([]centralstore.SessionID, centralstore.MutationResult, error) {
 	close(s.dismissEntered)
 	<-s.dismissRelease
-	return s.Store.DismissSessionTree(ctx, root, at)
+	return s.Store.DismissSessionTree(ctx, root, at, familyParent)
 }
 
 func (s *gatedLifecycleStore) SetSessionParent(ctx context.Context, id centralstore.SessionID, parent *centralstore.SessionID) (centralstore.MutationResult, error) {
@@ -297,7 +306,7 @@ func newGatedLifecycleCoord(t *testing.T, rows ...centralstore.NewSession) (*Coo
 		reparentEntered: make(chan struct{}),
 	}
 	return New(nil, nil, gated, &fakeDirtySink{}, nil,
-		WithClock(func() centralstore.UnixMillis { return 777 })), gated
+		WithClock(func() centralstore.UnixMillis { return 777 }), WithSemanticSessions(testSemantic)), gated
 }
 
 // TestReparentSerializesWithDismissMoveIn reproduces the previously unsafe
@@ -377,7 +386,7 @@ func TestReparentSerializesWithDismissMoveOut(t *testing.T) {
 	ctx := context.Background()
 	root := centralstore.SessionID("root")
 	coord, store := newGatedLifecycleCoord(t,
-		centralstore.NewSession{ID: root, Adapter: "shell", CreatedAt: 1},
+		centralstore.NewSession{ID: root, Adapter: "pi", CreatedAt: 1},
 		centralstore.NewSession{ID: "child", Adapter: "shell", CreatedAt: 2, ParentSessionID: &root},
 	)
 
@@ -428,6 +437,53 @@ func TestReparentSerializesWithDismissMoveOut(t *testing.T) {
 	child, ok, err := store.Session(ctx, "child")
 	if err != nil || !ok || child.DismissedAt == nil {
 		t.Fatalf("checked child escaped dismissal: row=%#v ok=%v err=%v", child, ok, err)
+	}
+}
+
+// TestDismissLeavesLiveLaunchOfNonAgent is the coordinator half of #550:
+// closing a shell must neither be blocked by nor reach a live session that
+// was launched from it, because that session is not the shell's family. The
+// dismissal scope the route stops and the one the store commits agree.
+func TestDismissLeavesLiveLaunchOfNonAgent(t *testing.T) {
+	ctx := context.Background()
+	shell := centralstore.SessionID("shell")
+	coord, store := newGatedLifecycleCoord(t,
+		centralstore.NewSession{ID: shell, Adapter: "shell", CreatedAt: 1},
+		centralstore.NewSession{ID: "agent", Adapter: "pi", CreatedAt: 2, ParentSessionID: &shell},
+	)
+	close(store.dismissRelease)
+	coord.registry.install(registryEntry{Runtime: Runtime{SessionID: "agent", Generation: 1}, dead: make(chan struct{})})
+
+	scope, err := coord.DismissalScope(ctx, shell)
+	if err != nil || !reflect.DeepEqual(scope, []centralstore.SessionID{shell}) {
+		t.Fatalf("DismissalScope = %v, %v; want [shell]", scope, err)
+	}
+	ids, err := coord.Dismiss(ctx, shell)
+	if err != nil {
+		t.Fatalf("Dismiss blocked by a live non-family launch: %v", err)
+	}
+	if !reflect.DeepEqual(ids, []centralstore.SessionID{shell}) {
+		t.Fatalf("dismissed %v, want [shell]", ids)
+	}
+	agent, ok, err := store.Session(ctx, "agent")
+	if err != nil || !ok || agent.DismissedAt != nil {
+		t.Fatalf("launched agent was hidden: row=%#v ok=%v err=%v", agent, ok, err)
+	}
+	if _, live := coord.registry.current("agent"); !live {
+		t.Fatal("launched agent's runner generation was removed")
+	}
+}
+
+func TestDismissalScopeUnknownRoot(t *testing.T) {
+	dur := newFakeDurable(0)
+	dur.listSessions = func() ([]centralstore.Session, error) { return treeSessions(), nil }
+	coord := newDismissCoord(t, dur, &fakeDirtySink{})
+	if _, err := coord.DismissalScope(context.Background(), "missing"); !errors.Is(err, centralstore.ErrSessionNotFound) {
+		t.Fatalf("err=%v", err)
+	}
+	scope, err := coord.DismissalScope(context.Background(), "151zemtf")
+	if err != nil || !reflect.DeepEqual(scope, []centralstore.SessionID{"151zemtf", "10cel6cx", "1k41uwyr"}) {
+		t.Fatalf("family scope = %v, %v", scope, err)
 	}
 }
 

@@ -96,7 +96,7 @@ Served by `gmuxd` on a Unix socket (local IPC) and a TCP listener (default `127.
 | `GET /v1/frontend-config` | User settings + theme (from JSONC files) |
 | `POST /v1/launch` | Launch a new session |
 | `POST /v1/sessions/{id}/kill` | Kill a session |
-| `POST /v1/sessions/{id}/dismiss` | Stop and dismiss the session and every session it launched |
+| `POST /v1/sessions/{id}/dismiss` | Stop and dismiss the session and its family (every descendant reached through agent parents); sessions launched from a shell or other non-agent session keep running |
 | `POST /v1/sessions/{id}/resume` | Relaunch a dead session: resumes its conversation or reruns its command, whichever the session's `relaunch` field advertises. Peer-owned sessions are forwarded to the owning daemon |
 | `GET /v1/sessions/{id}/scrollback` | Plain-text terminal tail (works for dead sessions) |
 | `POST /v1/sessions/{id}/{input,read,wait,...}` | Other session actions (input injection, mark read, wait-for-idle, …) |

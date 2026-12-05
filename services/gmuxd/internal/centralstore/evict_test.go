@@ -173,7 +173,7 @@ func TestRegisterRunnerEvictionOfDismissedLoser(t *testing.T) {
 	loser := evictFixture(t, s)
 
 	// Dismiss the loser subtree; its rows are hidden but retained.
-	dismissed, _, err := s.DismissSessionTree(ctx, "loser", 30)
+	dismissed, _, err := s.DismissSessionTree(ctx, "loser", 30, everyParentIsFamily)
 	if err != nil {
 		t.Fatal(err)
 	}

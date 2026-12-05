@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sort"
 	"sync"
 	"time"
 
@@ -533,41 +532,6 @@ func terminalWSEndpoint(ctx context.Context, st *centralstore.Store, reg *sessio
 		return "", fmt.Errorf("session %s has no socket", sessionID)
 	}
 	return "", fmt.Errorf("session %s not found", sessionID)
-}
-
-func sessionTreeRows(ctx context.Context, st *centralstore.Store, root centralstore.SessionID) ([]centralstore.Session, error) {
-	rows, err := st.ListSessions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return projectSessionTreeRows(rows, root)
-}
-
-func projectSessionTreeRows(rows []centralstore.Session, root centralstore.SessionID) ([]centralstore.Session, error) {
-	byID := make(map[centralstore.SessionID]int, len(rows))
-	byParent := make(map[centralstore.SessionID][]centralstore.SessionID)
-	for i := range rows {
-		row := &rows[i]
-		byID[row.ID] = i
-		if row.ParentSessionID != nil {
-			byParent[*row.ParentSessionID] = append(byParent[*row.ParentSessionID], row.ID)
-		}
-	}
-	if _, present := byID[root]; !present {
-		return nil, fmt.Errorf("%w: %s", centralstore.ErrSessionNotFound, root)
-	}
-	for _, kids := range byParent {
-		sort.Slice(kids, func(i, j int) bool { return kids[i] < kids[j] })
-	}
-	var out []centralstore.Session
-	queue := []centralstore.SessionID{root}
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-		out = append(out, rows[byID[id]])
-		queue = append(queue, byParent[id]...)
-	}
-	return out, nil
 }
 
 // copySlice returns a non-nil shallow copy of s. When s is empty the
