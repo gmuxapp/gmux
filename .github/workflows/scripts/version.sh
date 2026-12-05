@@ -180,9 +180,9 @@ last_tag="${last_tag:-v0.0.0}"
 #
 #   1. If the body names any: every #N on lines that hold only
 #      `Reverts` and refs (`Reverts gmuxapp/gmux#2`, the Revert
-#      button's line; `Reverts #4 and #5`), and the SHA after
-#      `This reverts commit` (git's trailer). The body is then
-#      authoritative and the subject is ignored.
+#      button's line; `Reverts #4 and #5`), and the SHA on lines
+#      starting `This reverts commit <sha>` (git's trailer). The body
+#      is then authoritative and the subject is ignored.
 #   2. Otherwise the (#K) that ends the subject once the commit's own
 #      trailing (#M) is dropped: `revert: x (#544) (#545)` → #544,
 #      `Reapply "feat: x (#12)" (#13) (#14)` → #13. An #N anywhere
@@ -204,6 +204,11 @@ revert_subject_re='^(revert(\([^)]*\))?!?:|Revert "|Reapply ")'
 # "sha<TAB>subject" for every unreleased commit, newest first.
 unreleased=$(git log --format='%H%x09%s' "$unreleased_range")
 
+# Failures below are passed up explicitly (`|| return 1`): these
+# functions run inside `$(…) || exit 1`, where bash ignores `set -e`,
+# and a git error must fail the run rather than read as "nothing was
+# reverted".
+
 # pr_commits N: unreleased commits whose subject ends in "(#N)".
 pr_commits() {
   awk -F'\t' -v suffix="(#$1)" '
@@ -211,10 +216,24 @@ pr_commits() {
   ' <<<"$unreleased"
 }
 
+# resolve_commits TOKEN...: full SHA of each token that names an
+# unreleased commit. A token that names nothing (or not a commit) is
+# skipped quietly: cat-file says "missing" and still exits 0. A git
+# failure returns 1.
+resolve_commits() {
+  local resolved
+  [[ $# -gt 0 ]] || return 0
+  resolved=$(printf '%s^{commit}\n' "$@" | git cat-file --batch-check='%(objectname) %(objecttype)') || return 1
+  awk -F'\t' '
+    NR == FNR { if ($2 == "commit") ok[$1] = 1; next }
+    ($1 in ok) { print $1 }
+  ' FS=' ' <(printf '%s\n' "$resolved") FS='\t' <(printf '%s\n' "$unreleased")
+}
+
 # revert_targets SUBJECT BODY: unreleased commits this revert undoes.
 revert_targets() {
-  local subject="$1" body="$2" prs shas n tok sha
-  body=$(tr -d '\r' <<<"$body")
+  local subject="$1" body="$2" prs shas n
+  body=$(tr -d '\r' <<<"$body") || return 1
   # A Reverts line must hold nothing but refs: "Reverts gmuxapp/gmux#2",
   # "Reverts #4 and #5". Prose such as "Reverts the squash of #544"
   # (or a ref to another repo) names nothing.
@@ -229,42 +248,55 @@ revert_targets() {
       n = split(refs, nums, " ")
       for (i = 1; i <= n; i++) print nums[i]
     }
-  ' <<<"$body")
-  shas=$(grep -oE 'This reverts commit [0-9a-f]{7,40}' <<<"$body" | awk '{ print $4 }' || true)
+  ' <<<"$body") || return 1
+  # git writes its trailer at the start of a line; the phrase quoted
+  # mid-line in prose is not a target.
+  shas=$(awk '
+    /^This reverts commit [0-9a-f]/ {
+      sha = $4
+      sub(/[^0-9a-f].*$/, "", sha)
+      if (length(sha) >= 7 && length(sha) <= 40) print sha
+    }
+  ' <<<"$body") || return 1
   if [[ -z "$prs" && -z "$shas" ]]; then
-    prs=$(sed -E 's/[[:space:]]*\(#[0-9]+\)$//' <<<"$subject" \
-      | grep -oE '\(#[0-9]+\)$' | grep -oE '[0-9]+' || true)
+    # The (#K) ending the subject once its own trailing (#M) is dropped.
+    prs=$(awk '{
+      sub(/[ \t]*\(#[0-9]+\)$/, "")
+      if (match($0, /\(#[0-9]+\)$/)) print substr($0, RSTART + 2, RLENGTH - 3)
+    }' <<<"$subject") || return 1
   fi
   for n in $prs; do
-    pr_commits "$n"
+    pr_commits "$n" || return 1
   done
-  for tok in $shas; do
-    sha=$(git rev-parse --verify --quiet "${tok}^{commit}") || continue
-    if grep -q "^${sha}"$'\t' <<<"$unreleased"; then echo "$sha"; fi
-  done
+  # shellcheck disable=SC2086 # one token per word
+  resolve_commits $shas || return 1
 }
 
 # reverted_commits: unreleased commits to skip, one SHA per line.
 reverted_commits() {
-  local hidden="" sha subject target
+  local hidden="" sha subject body targets target
   while IFS=$'\t' read -r sha subject; do
     [[ -n "$sha" ]] || continue
     if grep -qx "$sha" <<<"$hidden"; then continue; fi
     [[ "$subject" =~ $revert_subject_re ]] || continue
-    for target in $(revert_targets "$subject" "$(git log -1 --format=%b "$sha")"); do
+    body=$(git log -1 --format=%b "$sha") || return 1
+    targets=$(revert_targets "$subject" "$body") || return 1
+    for target in $targets; do
       if [[ "$target" != "$sha" ]]; then hidden+="$target"$'\n'; fi
     done
   done <<<"$unreleased"
   printf '%s' "$hidden" | awk 'NF && !seen[$0]++'
 }
 
+skips=$(reverted_commits) || { echo "error: could not resolve reverted commits" >&2; exit 1; }
 skip_args=()
 while IFS= read -r sha; do
   if [[ -n "$sha" ]]; then
-    echo "Skipping reverted commit: $(git log -1 --format='%h %s' "$sha")" >&2
+    line=$(git log -1 --format='%h %s' "$sha")
+    echo "Skipping reverted commit: $line" >&2
     skip_args+=(--skip-commit "$sha")
   fi
-done < <(reverted_commits)
+done <<<"$skips"
 
 context=$(git-cliff --unreleased --bump --context ${skip_args[@]+"${skip_args[@]}"})
 releasable_count=$(echo "$context" | jq '

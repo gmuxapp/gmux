@@ -39,12 +39,23 @@ bump_score() {
   echo "$pass $fail" > "$SCOREBOARD"
 }
 
+# On failure, print the whole actual value and the whole output of the
+# last version.sh run in the current directory (see run_script), so a
+# failure in CI can be diagnosed from the log alone.
+show_last_run() {
+  if [[ -f .version.out ]]; then
+    echo "    last version.sh output (exit $(cat .version.status 2>/dev/null)):"
+    sed 's/^/    | /' .version.out
+  fi
+}
+
 assert_eq() {
   if [[ "$2" == "$3" ]]; then echo "  ✓ $1"; bump_score pass
   else
     echo "  ✗ $1"
     echo "    expected: $(printf %q "$2")"
     echo "    actual:   $(printf %q "$3")"
+    show_last_run
     bump_score fail
   fi
 }
@@ -54,7 +65,9 @@ assert_contains() {
   else
     echo "  ✗ $1"
     echo "    expected to contain: $2"
-    echo "    actual (first 200 chars): ${3:0:200}"
+    echo "    actual:"
+    sed 's/^/    | /' <<<"$3"
+    show_last_run
     bump_score fail
   fi
 }
@@ -64,6 +77,9 @@ assert_not_contains() {
   else
     echo "  ✗ $1"
     echo "    expected NOT to contain: $2"
+    echo "    actual:"
+    sed 's/^/    | /' <<<"$3"
+    show_last_run
     bump_score fail
   fi
 }
@@ -107,11 +123,17 @@ EOF
 
 # Unset CI so version.sh's "fail loudly in CI when GITHUB_TOKEN missing"
 # branch doesn't trip the test runner.
+# The output and exit status are also kept in .version.out and
+# .version.status for show_last_run; the run's status is returned.
 run_script() {
   local tmp="$1" arg="${2:-}"
   (
     cd "$tmp"
-    CI= bash .github/workflows/scripts/version.sh ${arg:+"$arg"} 2>&1
+    CI= bash .github/workflows/scripts/version.sh ${arg:+"$arg"} > .version.out 2>&1
+    status=$?
+    echo "$status" > .version.status
+    cat .version.out
+    exit "$status"
   )
 }
 
@@ -127,13 +149,32 @@ run_with_prose() {
   local tmp="$1" prose="$2"
   (
     cd "$tmp"
-    CI= PROSE="$prose" bash .github/workflows/scripts/version.sh 2>&1
+    CI= PROSE="$prose" bash .github/workflows/scripts/version.sh > .version.out 2>&1
+    status=$?
+    echo "$status" > .version.status
+    cat .version.out
+    exit "$status"
   )
 }
 
 # commit SUBJECT [extra git-commit args, e.g. -m BODY]
 commit() {
   git -c commit.gpgsign=false commit --allow-empty --quiet -m "$1" "${@:2}"
+}
+
+# head_sha [rev-parse flags]: HEAD's SHA, for citing in a later commit.
+# A failed lookup must not quietly write a malformed message (which
+# would look like a pipeline bug), so it fails the test loudly; callers
+# use `x=$(head_sha) || exit 1`.
+head_sha() {
+  local sha
+  if sha=$(git rev-parse "$@" HEAD) && [[ -n "$sha" ]]; then
+    echo "$sha"
+  else
+    echo "  ✗ git rev-parse $* HEAD failed in $PWD" >&2
+    bump_score fail
+    return 1
+  fi
 }
 
 # ── Test: docs / chore alone do not trigger a release ──
@@ -360,11 +401,13 @@ echo "Reverted commits:"
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
   commit "feat: only change"
-  commit "revert: only change" -m "This reverts commit $(git rev-parse HEAD)."
+  sha=$(head_sha) || exit 1
+  commit "revert: only change" -m "This reverts commit $sha."
   assert_contains "fully reverted history is a no-op release" "No releasable commits" "$(run_script "$tmp")"
 
   commit "fix: second change"
-  commit "revert: second change" -m "This reverts commit $(git rev-parse --short HEAD)."
+  sha=$(head_sha --short) || exit 1
+  commit "revert: second change" -m "This reverts commit $sha."
   assert_contains "short-SHA trailer: still a no-op release" "No releasable commits" "$(run_script "$tmp")"
 )
 (
@@ -394,9 +437,10 @@ echo "Reverted commits:"
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
   commit "feat: reapplied feature"
-  orig=$(git rev-parse HEAD)
+  orig=$(head_sha) || exit 1
   commit 'Revert "feat: reapplied feature"' -m "This reverts commit $orig."
-  commit 'Reapply "feat: reapplied feature"' -m "This reverts commit $(git rev-parse HEAD)."
+  rev=$(head_sha) || exit 1
+  commit 'Reapply "feat: reapplied feature"' -m "This reverts commit $rev."
 
   assert_contains "Reapply (git trailer) re-lands" "reapplied feature" "$(changelog_after "$tmp")"
 )
@@ -492,9 +536,9 @@ done
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
   commit "feat: cited feature (#15)"
-  cited=$(git rev-parse --short=8 HEAD)
+  cited=$(head_sha --short=8) || exit 1
   commit "feat: target feature (#16)"
-  target=$(git rev-parse --short=8 HEAD)
+  target=$(head_sha --short=8) || exit 1
   commit "revert: target feature (#16) (#17)" -m "Reverts the squash of #16 (\`$target\`). Its follow-up \`$cited\` (merged as $cited) and #15 stay."
 
   changelog=$(changelog_after "$tmp")
@@ -506,10 +550,58 @@ done
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
   commit "feat: cited feature (#18)"
-  commit "fix: follow-up to #18 (#19)" -m "This reverts commit $(git rev-parse HEAD)."
+  sha=$(head_sha) || exit 1
+  commit "fix: follow-up to #18 (#19)" -m "This reverts commit $sha."
 
   assert_contains "a fix citing a commit leaves it listed" "cited feature" "$(changelog_after "$tmp")"
 )
+(
+  # git writes its trailer at the start of a line; prose quoting the
+  # phrase mid-line names nothing.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: quoted feature (#22)"
+  sha=$(head_sha) || exit 1
+  commit "revert: drop the experiment (#23)" -m "Plain git would have said This reverts commit $sha. here."
+
+  assert_contains "mid-line 'This reverts commit' names nothing" "quoted feature" "$(changelog_after "$tmp")"
+)
+for broken in lookup body; do
+  (
+    # A git failure while resolving reverts must fail the run, not read
+    # as "nothing was reverted" and list the reverted commit. The fake
+    # git fails the target lookup (cat-file, or rev-parse --verify in
+    # older versions of the script) or the read of a revert's body.
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    make_repo "$tmp"; cd "$tmp"
+    commit "fix: keep me (#24)"
+    commit "feat: reverted feature (#25)"
+    sha=$(head_sha) || exit 1
+    commit "revert: reverted feature (#26)" -m "This reverts commit $sha."
+
+    mkdir -p "$tmp/fakebin"
+    {
+      echo '#!/usr/bin/env bash'
+      echo "real_git='$(command -v git)'"
+      echo "broken='$broken'"
+      echo 'case "$broken:$*" in'
+      echo '  lookup:cat-file*|lookup:"rev-parse --verify"*|body:"log -1 --format=%b"*)'
+      echo '    echo "fatal: injected failure" >&2; exit 128 ;;'
+      echo 'esac'
+      echo 'exec "$real_git" "$@"'
+    } > "$tmp/fakebin/git"
+    chmod +x "$tmp/fakebin/git"
+
+    PATH="$tmp/fakebin:$PATH" run_script "$tmp" >/dev/null; status=$?
+    changelog=$(cat apps/website/src/content/docs/changelog.mdx)
+    if [[ $status -ne 0 ]]; then
+      echo "  ✓ failing git ($broken) fails the run (exit $status)"; bump_score pass
+    else
+      echo "  ✗ failing git ($broken) fails the run (exit 0)"; show_last_run; bump_score fail
+    fi
+    assert_not_contains "failing git ($broken): changelog untouched" "reverted feature" "$changelog"
+  )
+done
 (
   # Reverting an already released commit says nothing in the changelog
   # (documented limitation): the target is outside the range.
@@ -517,7 +609,8 @@ done
   make_repo "$tmp"; cd "$tmp"
   commit "feat: released feature (#20)"
   git tag v1.1.0
-  commit "revert: released feature (#20) (#21)" -m "This reverts commit $(git rev-parse HEAD)."
+  sha=$(head_sha) || exit 1
+  commit "revert: released feature (#20) (#21)" -m "This reverts commit $sha."
 
   output=$(run_script "$tmp")
   assert_contains     "revert of a released commit is no release" "No releasable commits"    "$output"
