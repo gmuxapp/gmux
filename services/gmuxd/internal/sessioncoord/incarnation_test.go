@@ -183,7 +183,7 @@ func TestReapOrphansTerminatesSamePathnameDifferentSocket(t *testing.T) {
 	// B rebinds the pathname while A's generation stays installed.
 	rebind(t, ln, sockPath, first)
 
-	reaped, err := coord.ReapOrphans(context.Background(), []string{sockPath})
+	reaped, _, err := coord.ReapOrphans(context.Background(), []string{sockPath}, 0)
 	if err != nil {
 		t.Fatalf("ReapOrphans: %v", err)
 	}
@@ -210,7 +210,7 @@ func TestReapOrphansSkipsInstalledSocket(t *testing.T) {
 	if _, err := coord.Register(context.Background(), RegisterRequest{Endpoint: sockPath}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	reaped, err := coord.ReapOrphans(context.Background(), []string{sockPath})
+	reaped, _, err := coord.ReapOrphans(context.Background(), []string{sockPath}, 0)
 	if err != nil {
 		t.Fatalf("ReapOrphans: %v", err)
 	}
@@ -233,7 +233,7 @@ func TestReapOrphansSkipsUnknownIdentity(t *testing.T) {
 	if _, err := coord.Register(context.Background(), RegisterRequest{Endpoint: "synthetic-ep"}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	reaped, err := coord.ReapOrphans(context.Background(), []string{"synthetic-ep"})
+	reaped, _, err := coord.ReapOrphans(context.Background(), []string{"synthetic-ep"}, 0)
 	if err != nil {
 		t.Fatalf("ReapOrphans: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestReapOrphansSkipsPathnameThatMovedUnderTheProbe(t *testing.T) {
 		rebind(t, ln2, sockPath, second)
 	}
 
-	reaped, err := coord.ReapOrphans(context.Background(), []string{sockPath})
+	reaped, _, err := coord.ReapOrphans(context.Background(), []string{sockPath}, 0)
 	if err != nil {
 		t.Fatalf("ReapOrphans: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestReapOrphansNamesTheClassifiedRunnerInItsReap(t *testing.T) {
 		}
 	}
 
-	reaped, err := coord.ReapOrphans(context.Background(), []string{orphanEP})
+	reaped, _, err := coord.ReapOrphans(context.Background(), []string{orphanEP}, 0)
 	if err != nil {
 		t.Fatalf("ReapOrphans: %v", err)
 	}
@@ -364,7 +364,7 @@ func TestReapOrphansTreatsAnUnsupportedRouteAsADecline(t *testing.T) {
 	closeBarrier(t, coord)
 	installLive(coord, installedID, "ep-installed")
 
-	reaped, err := coord.ReapOrphans(context.Background(), []string{"ep-orphan"})
+	reaped, _, err := coord.ReapOrphans(context.Background(), []string{"ep-orphan"}, 0)
 	if err != nil {
 		t.Fatalf("ReapOrphans: %v", err)
 	}
@@ -391,7 +391,7 @@ func TestReapOrphansRefusesToKillAnUnidentifiableRunner(t *testing.T) {
 	coord := reapCoord(t, client, control)
 	installLive(coord, installedID, "ep-installed")
 
-	reaped, err := coord.ReapOrphans(context.Background(), []string{"ep-legacy-orphan"})
+	reaped, _, err := coord.ReapOrphans(context.Background(), []string{"ep-legacy-orphan"}, 0)
 	if err != nil {
 		t.Fatalf("ReapOrphans: %v", err)
 	}

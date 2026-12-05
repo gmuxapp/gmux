@@ -31,6 +31,9 @@ const (
 	bootstrapConvergeDeadline = 30 * time.Second
 	bootstrapRetryInitial     = time.Second
 	bootstrapRetryMaximum     = 10 * time.Second
+	// runnerProbeWorkers bounds how many runners a discovery pass registers,
+	// and then reaps, at once.
+	runnerProbeWorkers = 8
 )
 
 // daemonStateLock is an advisory ownership claim. Close releases it; the file
@@ -467,7 +470,7 @@ func abandonedRecoveryCandidate(endpoint string, err error) (centralstore.Sessio
 // StartPostConvergence repairs runtime state before publishing the first
 // subscriber-visible matched pair. Callers create listeners only after return.
 func (b *Bootstrap) StartPostConvergence(ctx context.Context, endpoints []string) error {
-	if _, err := b.Coordinator.ReapOrphans(ctx, endpoints); err != nil {
+	if err := b.reapOrphans(ctx, "bootstrap initial reap", endpoints); err != nil {
 		return fmt.Errorf("bootstrap initial reap: %w", err)
 	}
 	if err := b.Reconcile(ctx); err != nil {
@@ -485,6 +488,58 @@ func (b *Bootstrap) StartPostConvergence(ctx context.Context, endpoints []string
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// reapOrphans runs the orphan reaper over endpoints, up to
+// runnerProbeWorkers at a time, one endpoint per call, with every runner call
+// bounded by the runner budget.
+//
+// The reaper's /meta probe goes over a transport with no deadline of its own
+// (/reap carries a 3 s client timeout). Without a bound, one runner that
+// accepts a connection and never answers (a SIGSTOPped gmux, say) holds the
+// caller forever. At startup that means no first view, no TCP listener and no
+// triggers, and in the periodic scan no further discovery. The bound is per
+// runner call (see ReapOrphans), so a stuck runner costs one budget per call
+// it stalls, and the worker pool keeps up to runnerProbeWorkers stuck runners
+// from adding up. An endpoint that runs out of budget is not reaped this pass,
+// the same as an unreachable one: the next discovery pass looks at it again.
+//
+// An orphan whose reap runs out of time is retried every pass, and each
+// attempt holds its session's lifecycle claim, so a stop or restart of that
+// session can meanwhile be refused as a reap in flight. That is reported once
+// when it starts and once when the orphan is finally reaped (see
+// noteUnansweredReap), never on every pass.
+//
+// Concurrent calls are safe. ReapOrphans keeps no state between endpoints,
+// and the per-session lifecycle claim it takes makes a second caller for the
+// same session skip it this pass rather than race it.
+func (b *Bootstrap) reapOrphans(ctx context.Context, phase string, endpoints []string) error {
+	runnerBudget, _, _, _ := b.bounds()
+	sem := make(chan struct{}, runnerProbeWorkers)
+	var wg sync.WaitGroup
+	var errOnce sync.Once
+	var firstErr error
+dispatch:
+	for _, ep := range endpoints {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break dispatch // shutting down: nothing left to decide this pass
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			reaped, unanswered, err := b.Coordinator.ReapOrphans(ctx, []string{ep}, runnerBudget)
+			if err != nil {
+				errOnce.Do(func() { firstErr = err })
+				return
+			}
+			b.noteReapOutcome(ctx, phase, ep, len(reaped) > 0, unanswered)
+		}()
+	}
+	wg.Wait()
+	return firstErr
 }
 
 // Reconcile is the common startup/death/deletion/periodic trigger seam.
@@ -526,8 +581,7 @@ func (b *Bootstrap) Scan(ctx context.Context) error {
 	scanCtx, stop := context.WithTimeout(ctx, globalBudget)
 	defer stop()
 	installed := b.installedSockets()
-	workers := 8
-	sem := make(chan struct{}, workers)
+	sem := make(chan struct{}, runnerProbeWorkers)
 	var wg sync.WaitGroup
 	for _, ep := range eps {
 		ep := ep
@@ -554,7 +608,7 @@ func (b *Bootstrap) Scan(ctx context.Context) error {
 	// Endpoints that vanished (reaped, or unlinked by their runner) will never
 	// clear their own diagnostic state, so drop it here.
 	b.diag.retain(eps)
-	if _, err := b.Coordinator.ReapOrphans(ctx, eps); err != nil {
+	if err := b.reapOrphans(ctx, "bootstrap periodic", eps); err != nil {
 		if b.cfg.Errors != nil {
 			b.cfg.Errors.Error(ctx, fmt.Errorf("bootstrap periodic reap: %w", err))
 		}

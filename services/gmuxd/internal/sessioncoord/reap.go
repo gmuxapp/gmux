@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
+
+	"github.com/gmuxapp/gmux/services/gmuxd/internal/centralstore"
 )
 
 // ReapOrphans terminates exactly one orphan class: a runner process whose
@@ -49,21 +52,42 @@ import (
 // cannot be named is never reaped either, for the same reason: the daemon
 // would have no way to bound the blast radius of being wrong.
 //
-// Returns the endpoints that were terminated.
-func (c *Coordinator) ReapOrphans(ctx context.Context, endpoints []string) ([]string, error) {
+// Each runner call (the Meta probe and the Reap) gets its own stepBudget, or
+// is bounded only by ctx when stepBudget is not positive. In production the
+// Meta transport has no deadline of its own, so without a budget a runner that
+// accepts a connection and never answers would hold the caller indefinitely.
+// The Reap transport does carry its own client timeout (3 s), which may fire
+// before the budget does. Separate budgets keep a slow probe from eating into
+// the reap that follows it.
+//
+// A Reap that runs out of time has an unknown outcome: the runner may have
+// acted on it and be exiting. That is not reported as an error, and the
+// endpoint is not counted as reaped; it is returned in unanswered so the
+// caller can make a runner that keeps not answering visible. The next pass
+// probes it again and either finds it gone or reaps it again, which is safe
+// because Reap is conditional on the incarnation.
+//
+// Returns the endpoints that were terminated, and the reaps whose outcome is
+// unknown.
+func (c *Coordinator) ReapOrphans(ctx context.Context, endpoints []string, stepBudget time.Duration) (reaped []string, unanswered []UnansweredReap, err error) {
 	if c.control == nil {
-		return nil, ErrNoRunnerControl
+		return nil, nil, ErrNoRunnerControl
 	}
 	c.mu.Lock()
 	if !c.convergeClosed {
 		c.mu.Unlock()
-		return nil, fmt.Errorf("%w: reaping waits for the convergence barrier", ErrConvergencePending)
+		return nil, nil, fmt.Errorf("%w: reaping waits for the convergence barrier", ErrConvergencePending)
 	}
 	c.mu.Unlock()
 
 	installed := c.registry.InstalledSockets()
+	step := func() (context.Context, context.CancelFunc) {
+		if stepBudget <= 0 {
+			return ctx, func() {}
+		}
+		return context.WithTimeout(ctx, stepBudget)
+	}
 
-	var reaped []string
 	for _, endpoint := range endpoints {
 		// ── probe: I/O, no locks ─────────────────────────────────────────
 		// Bracket the probe with the pathname's identity: probed describes
@@ -76,7 +100,9 @@ func (c *Coordinator) ReapOrphans(ctx context.Context, endpoints []string) ([]st
 			// entirely: an unchanged fleet must cost no runner I/O per tick.
 			continue
 		}
-		meta, err := c.runners.Meta(ctx, endpoint)
+		probeCtx, cancelProbe := step()
+		meta, err := c.runners.Meta(probeCtx, endpoint)
+		cancelProbe()
 		if err != nil {
 			continue // unreachable/unknown: discovery's problem, not reaping's
 		}
@@ -122,8 +148,21 @@ func (c *Coordinator) ReapOrphans(ctx context.Context, endpoints []string) ([]st
 		//
 		// Re-stat'ing the pathname here instead would only move the same
 		// check-then-act one instruction closer to the kill.
-		err = c.control.Reap(ctx, endpoint, meta.Incarnation)
+		reapCtx, cancelReap := step()
+		err = c.control.Reap(reapCtx, endpoint, meta.Incarnation)
+		// Out of time, whether ours, the caller's or the transport's own
+		// (the reap client carries a timeout of its own): the request may
+		// have been delivered and acted on. A dial timeout also matches
+		// DeadlineExceeded although nothing was delivered; treating it as
+		// unknown is harmless, since the next pass simply asks again.
+		outcomeUnknown := err != nil && (reapCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded))
+		cancelReap()
 		switch {
+		case outcomeUnknown:
+			// Not an error; the next pass re-checks.
+			unanswered = append(unanswered, UnansweredReap{Endpoint: endpoint, SessionID: id})
+			release()
+			continue
 		case errors.Is(err, ErrReapUnsupported):
 			// The occupant predates conditional reaping and was left alone.
 			// Not an error: discovery converges it the ordinary way.
@@ -137,5 +176,12 @@ func (c *Coordinator) ReapOrphans(ctx context.Context, endpoints []string) ([]st
 		reaped = append(reaped, endpoint)
 		release()
 	}
-	return reaped, nil
+	return reaped, unanswered, nil
+}
+
+// UnansweredReap is an orphan whose Reap ran out of time: the runner may or
+// may not have acted on it.
+type UnansweredReap struct {
+	Endpoint  string
+	SessionID centralstore.SessionID
 }

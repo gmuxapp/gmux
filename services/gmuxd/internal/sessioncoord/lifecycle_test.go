@@ -17,11 +17,14 @@ import (
 // (simulating process death observed as a stream drop), or do nothing
 // (simulating a runner that never dies).
 type fakeControl struct {
-	mu        sync.Mutex
-	calls     []string
-	expects   []string
-	routes    []string
-	reapErr   error
+	mu      sync.Mutex
+	calls   []string
+	expects []string
+	routes  []string
+	reapErr error
+	// reapBlock makes Reap wait for its context and then fail the way a
+	// transport that lost the request does, without saying why.
+	reapBlock bool
 	err       error
 	onKill    func(endpoint string)
 	entered   chan struct{} // closed on first Terminate, if non-nil
@@ -35,6 +38,10 @@ func (f *fakeControl) Terminate(ctx context.Context, endpoint, expectIncarnation
 // Reap is the conditional route. A test can make it decline the way a
 // pre-protocol occupant does by setting reapErr.
 func (f *fakeControl) Reap(ctx context.Context, endpoint, expectIncarnation string) error {
+	if f.reapBlock {
+		<-ctx.Done()
+		return errors.New("reap: request abandoned")
+	}
 	if f.reapErr != nil {
 		f.mu.Lock()
 		f.routes = append(f.routes, "reap-declined")
