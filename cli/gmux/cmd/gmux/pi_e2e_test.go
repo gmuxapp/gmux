@@ -52,11 +52,16 @@ func TestPiCommandsWithExtensionInjected(t *testing.T) {
 		// agentLaunch marks a real session launch: it should reach the model
 		// stage (no model → fails there), proving the whole arg chain parsed.
 		agentLaunch bool
+		// requires, if set, must appear in `pi --help`; the case is skipped on
+		// an older pi that predates the feature.
+		requires string
 	}{
 		{name: "version", user: []string{"pi", "--version"}, wantPassthrough: true, wantContains: ""},
 		{name: "help", user: []string{"pi", "--help"}, wantPassthrough: true, wantContains: "Usage:"},
 		{name: "update help", user: []string{"pi", "update", "--help"}, wantPassthrough: true, wantContains: "update [source"},
 		{name: "list subcommand", user: []string{"pi", "list"}, wantPassthrough: true, wantContains: "package"},
+		// pi >= 1.7 takes --agent-dir out before recognizing the subcommand.
+		{name: "list with --agent-dir", user: []string{"pi", "--agent-dir", t.TempDir(), "list"}, wantPassthrough: true, wantContains: "package", requires: "--agent-dir"},
 		// Session-form invocations that gmux extends with -e. The info flags
 		// short-circuit even with -e present, so they parse cleanly and never
 		// reach the model — the cleanest proof that injection is harmless.
@@ -64,8 +69,12 @@ func TestPiCommandsWithExtensionInjected(t *testing.T) {
 		{name: "agent launch with -e", user: []string{"pi", "-p", "ping"}, wantPassthrough: false, agentLaunch: true},
 	}
 
+	help, _ := runPi(t, []string{"pi", "--help"})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.requires != "" && !strings.Contains(help, tc.requires) {
+				t.Skipf("installed pi predates %s", tc.requires)
+			}
 			// Mirror run.go's launch decision exactly.
 			if got := pi.IsPassthrough(tc.user); got != tc.wantPassthrough {
 				t.Fatalf("IsPassthrough(%v) = %v, want %v", tc.user, got, tc.wantPassthrough)

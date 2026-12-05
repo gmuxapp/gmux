@@ -129,6 +129,7 @@ func TestPiIsPassthrough(t *testing.T) {
 		{"pi", "update"},
 		{"pi", "update", "self"},
 		{"pi", "mcp", "list"},
+		{"pi", "auth", "login"},
 		{"pi", "list"},
 		{"pi", "config"},
 		{"pi", "install", "foo"},
@@ -140,6 +141,11 @@ func TestPiIsPassthrough(t *testing.T) {
 		{"pi", "--version"},
 		{"pi", "-v"},
 		{"pi", "--name", "x", "--help"}, // info flag anywhere in top-level args
+		// pi >= 1.7 strips --agent-dir <dir> before recognizing subcommands.
+		{"pi", "--agent-dir", "/tmp/a", "list"},
+		{"pi", "--agent-dir", "/tmp/a", "auth", "status"},
+		{"pi", "--agent-dir", "/tmp/a", "--agent-dir", "/tmp/b", "update", "self"},
+		{"pi", "--agent-dir", "/tmp/a", "--help"},
 	}
 	for _, args := range passthrough {
 		if !p.IsPassthrough(args) {
@@ -147,14 +153,21 @@ func TestPiIsPassthrough(t *testing.T) {
 		}
 	}
 	sessions := [][]string{
-		{"pi"},                         // bare interactive
-		{"pi", "--name", "x"},          // named session
-		{"pi", "-c"},                   // continue
-		{"pi", "-r"},                   // resume picker
-		{"pi", "--session", "abc"},     // resume by id
-		{"pi", "update is broken"},     // a chat message that starts with a verb
-		{"pi", "--name", "list"},       // "list" as a flag value, not argv[1]
-		{"echo", "--", "pi", "update"}, // not pi at all
+		{"pi"},                          // bare interactive
+		{"pi", "--name", "x"},           // named session
+		{"pi", "-c"},                    // continue
+		{"pi", "-r"},                    // resume picker
+		{"pi", "--session", "abc"},      // resume by id
+		{"pi", "update is broken"},      // a chat message that starts with a verb
+		{"pi", "--name", "list"},        // "list" as a flag value, not argv[1]
+		{"echo", "--", "pi", "update"},  // not pi at all
+		{"pi", "--agent-dir", "/tmp/a"}, // session with a custom config dir
+		{"pi", "--agent-dir", "/tmp/a", "--name", "list"}, // verb as a flag value
+		{"pi", "--agent-dir", "list"},                     // "list" is the directory
+		{"pi", "--agent-dir", "--help"},                   // "--help" is the directory
+		{"pi", "--", "--agent-dir", "/tmp/a", "list"},     // after --: chat messages
+		{"pi", "--agent-dir"},                             // missing value: pi errors out
+		{"pi", "--agent-dir", "", "list"},                 // empty value: pi errors out
 	}
 	for _, args := range sessions {
 		if p.IsPassthrough(args) {
