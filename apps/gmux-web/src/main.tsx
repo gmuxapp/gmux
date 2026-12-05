@@ -1032,7 +1032,7 @@ function App() {
             <div class="state-icon" style={{ color: 'var(--status-error)' }}>⚠</div>
             <div class="state-title">Connection failed</div>
             <div class="state-subtitle">Could not reach gmuxd. Is it running?</div>
-            <button class="btn btn-primary" style={{ marginTop: 12 }} onClick={() => retrySSE()}>
+            <button class="btn btn-primary" style={{ marginTop: '12px' }} onClick={() => retrySSE()}>
               Retry
             </button>
           </div>

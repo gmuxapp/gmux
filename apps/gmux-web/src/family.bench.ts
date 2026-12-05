@@ -1,4 +1,4 @@
-import { bench, describe } from 'vitest'
+import { test } from 'vitest'
 import { createFamilyIndex, projectFamily } from './family'
 import { makeSession } from './test-helpers'
 
@@ -20,14 +20,13 @@ const sessions = [
   ...Array.from({ length: 499 }, (_, i) => agent(`other-${i}`)),
 ]
 
-describe('family projection (1,000 sessions / 500 children)', () => {
-  bench('classify a changed session snapshot', () => {
+test('family projection (1,000 sessions / 500 children)', async ({ bench }) => {
+  await bench('classify a changed session snapshot', () => {
     createFamilyIndex(sessions)
-  })
+  }).run()
 
   const index = createFamilyIndex(sessions)
-  bench('project the selected child panel', () => {
+  await bench('project the selected child panel', () => {
     projectFamily(children[250], index)
-  })
-
+  }).run()
 })

@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "gmux monorepo",
-  "packageManager": "pnpm@10.32.1",
+  "packageManager": "pnpm@10.34.9",
   "scripts": {
     "build": "moon run :build",
     "dev": "./scripts/dev-kill.sh && moon run :dev",
@@ -14,10 +14,10 @@
     "graph": "moon project-graph"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.4.7",
-    "@moonrepo/cli": "^2.0.4",
-    "@playwright/test": "^1.58.2",
-    "playwright": "^1.58.2",
-    "typescript": "^5.8.2"
+    "@biomejs/biome": "^2.6.10",
+    "@moonrepo/cli": "^2.6.8",
+    "@playwright/test": "^1.65.2",
+    "playwright": "^1.65.2",
+    "typescript": "^7.0.2"
   }
 }

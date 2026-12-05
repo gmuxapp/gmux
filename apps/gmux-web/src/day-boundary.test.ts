@@ -1,3 +1,4 @@
+/// <reference types="node" />
 /** Day-relative labels ("Today", "Yesterday", "Last <weekday>") are a
  * function of the wall clock, but every other trigger in the store is a
  * function of *data*. #518's incremental reconciliation made that gap

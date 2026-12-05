@@ -1,5 +1,5 @@
 import { SessionSchema } from '@gmux/protocol'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 import type { PendingMutation } from './store'
 import {
   _pendingMutations, _rawSessions, _setRawWorld, acknowledgePromotionAnnouncement,
@@ -18,6 +18,8 @@ import {
 } from './store'
 import { toasts } from './toasts'
 import type { ProjectItem, Session } from './types'
+
+type NavigateFn = Parameters<typeof setNavigate>[0]
 
 function makeSession(overrides: Partial<Session> & { id: string }): Session {
   return {
@@ -1282,10 +1284,10 @@ describe('navigateToSession', () => {
   // function return void again, or fires navigate() without a project
   // match), the e2e suite goes flaky in CI under SSE-vs-REST races
   // between sessions and projects. These tests pin that contract.
-  let navigateMock: ReturnType<typeof vi.fn>
+  let navigateMock: Mock<NavigateFn>
 
   beforeEach(() => {
-    navigateMock = vi.fn()
+    navigateMock = vi.fn<NavigateFn>()
     setNavigate(navigateMock)
   })
   afterEach(() => {
@@ -1935,10 +1937,10 @@ describe('sidebar family entry derivations', () => {
 })
 
 describe('tab-identity params (?filter=, ?sidebar=)', () => {
-  let navigateMock: ReturnType<typeof vi.fn>
+  let navigateMock: Mock<NavigateFn>
 
   beforeEach(() => {
-    navigateMock = vi.fn()
+    navigateMock = vi.fn<NavigateFn>()
     setNavigate(navigateMock)
     urlPath.value = '/'
     urlSearch.value = ''
@@ -2088,7 +2090,7 @@ describe('sidebar-mode repair effect (initStore)', () => {
   // a stale ?sidebar (Back/Forward, old bookmark) must be rewritten in
   // place — never adopted into the signal. Mutation-proof: inverting
   // the repair direction (sidebarMode.value = urlMode) fails this test.
-  let navigateMock: ReturnType<typeof vi.fn>
+  let navigateMock: Mock<NavigateFn>
   let cleanup: (() => void) | null = null
 
   beforeEach(() => {
@@ -2098,7 +2100,7 @@ describe('sidebar-mode repair effect (initStore)', () => {
       close() { /* no-op */ }
     }
     vi.stubGlobal('EventSource', FakeEventSource)
-    navigateMock = vi.fn()
+    navigateMock = vi.fn<NavigateFn>()
     setNavigate(navigateMock)
   })
   afterEach(() => {
