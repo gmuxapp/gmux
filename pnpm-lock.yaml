@@ -48,23 +48,23 @@ importers:
         specifier: ^2.11.4
         version: 2.11.4(preact@11.3.0)
       '@xterm/addon-fit':
-        specifier: 0.12.0-beta.288
-        version: 0.12.0-beta.288(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84)
+        specifier: 0.12.0-beta.336
+        version: 0.12.0-beta.336(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e)
       '@xterm/addon-image':
-        specifier: github:gmuxapp/xterm.js#v6.1.0-beta.288-gmux.6&path:addons/addon-image
-        version: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84#path:addons/addon-image
+        specifier: github:gmuxapp/xterm.js#v6.1.0-beta.340-gmux.7&path:addons/addon-image
+        version: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e#path:addons/addon-image
       '@xterm/addon-search':
-        specifier: 0.17.0-beta.288
-        version: 0.17.0-beta.288(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84)
+        specifier: 0.17.0-beta.334
+        version: 0.17.0-beta.334(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e)
       '@xterm/addon-web-links':
-        specifier: 0.13.0-beta.288
-        version: 0.13.0-beta.288(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84)
+        specifier: 0.13.0-beta.334
+        version: 0.13.0-beta.334(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e)
       '@xterm/addon-webgl':
-        specifier: 0.20.0-beta.287
-        version: 0.20.0-beta.287(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84)
+        specifier: 0.20.0-beta.333
+        version: 0.20.0-beta.333(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e)
       '@xterm/xterm':
-        specifier: github:gmuxapp/xterm.js#v6.1.0-beta.288-gmux.6
-        version: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84
+        specifier: github:gmuxapp/xterm.js#v6.1.0-beta.340-gmux.7
+        version: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e
       preact:
         specifier: ^11.3.0
         version: 11.3.0(preact-render-to-string@6.8.3)
@@ -128,8 +128,8 @@ importers:
   packages/scroll-anchor:
     devDependencies:
       '@xterm/xterm':
-        specifier: github:gmuxapp/xterm.js#v6.1.0-beta.288-gmux.6
-        version: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84
+        specifier: github:gmuxapp/xterm.js#v6.1.0-beta.340-gmux.7
+        version: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -1637,37 +1637,37 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
-  '@xterm/addon-fit@0.12.0-beta.288':
-    resolution: {integrity: sha512-fiPUx+IKzr+LRzjxkPQ+PHmbzxYqyCxIwk4H0Nf5+TDpP9tSyvxvcZgThfzjL/dBi/fhuHw8UrsiObtpahxCyg==}
-    version: 0.12.0-beta.288
+  '@xterm/addon-fit@0.12.0-beta.336':
+    resolution: {integrity: sha512-GaP1onQgAR6DD7vSqg6Yv+RgPpWNweu0nAgjV2/iNCfxSK77K7McV4Z6K1g9NBl2WO5Y8LcHm4Ei9WAni44qXg==}
+    version: 0.12.0-beta.336
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.288
+      '@xterm/xterm': ^6.1.0-beta.340
 
-  '@xterm/addon-image@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84#path:addons/addon-image':
-    resolution: {path: addons/addon-image, tarball: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84}
+  '@xterm/addon-image@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e#path:addons/addon-image':
+    resolution: {gitHosted: true, integrity: sha512-4iO5PHVWjjaJK68g1EkhvPhMGZbZGf+DDVkPTH9zVpcvHDV6ylhHskifomolxdLqxUAwS38Qh7KNtYRU/eNbvQ==, tarball: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e}
     version: 0.9.0
 
-  '@xterm/addon-search@0.17.0-beta.288':
-    resolution: {integrity: sha512-JQk4n83Zs0A3K2VjQGbfhGAxoQZaMZtgBMSLKOx2Zg2HuikIsjIjUsPpOoJHwAfhVXKXmgd9QmVp61DxJj8tyw==}
-    version: 0.17.0-beta.288
+  '@xterm/addon-search@0.17.0-beta.334':
+    resolution: {integrity: sha512-EWfEkYY5Dx7/NxPkjsd/11s81TXgdnPa2fSpDmI9dEzqrk3OTdNqFArmDlunmKs6WSsawwjGpacxfkihDfRvTA==}
+    version: 0.17.0-beta.334
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.288
+      '@xterm/xterm': ^6.1.0-beta.340
 
-  '@xterm/addon-web-links@0.13.0-beta.288':
-    resolution: {integrity: sha512-HMZtBptsnogJC/xIUl7UNZ+XchnKzlEEkEMKsfDsNE7Z/2wWABWZawFD7SdD5OvpoZlOXgg5MVRp5sVpzzaWcA==}
-    version: 0.13.0-beta.288
+  '@xterm/addon-web-links@0.13.0-beta.334':
+    resolution: {integrity: sha512-D3tMxeJJnF5RPJsdEdCCXyO5JgmdSDV4KFRO8xypqZL5FIHH1GnVNjxGCH082VYIWayeDIENd372lVNV+BiW4w==}
+    version: 0.13.0-beta.334
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.288
+      '@xterm/xterm': ^6.1.0-beta.340
 
-  '@xterm/addon-webgl@0.20.0-beta.287':
-    resolution: {integrity: sha512-ADDuXRHLfhMk3y+BFvaI1ibGCGxPMNRonzH5M/qTUnigsVxdnEMsYODG6pWAYkfDMPoCRBF8Zf/hj0efyEBjzQ==}
-    version: 0.20.0-beta.287
+  '@xterm/addon-webgl@0.20.0-beta.333':
+    resolution: {integrity: sha512-XtI5fOB4rpnaTGMZKjpapCY9a1p/lJzRnPQK6J85WPTySEZbeVax04G3Nkd35HFtXrGC26xRMQlFQEmsE8DbeQ==}
+    version: 0.20.0-beta.333
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.288
+      '@xterm/xterm': ^6.1.0-beta.340
 
-  '@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84':
-    resolution: {tarball: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84}
-    version: 6.1.0-beta.288
+  '@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e':
+    resolution: {gitHosted: true, integrity: sha512-4iO5PHVWjjaJK68g1EkhvPhMGZbZGf+DDVkPTH9zVpcvHDV6ylhHskifomolxdLqxUAwS38Qh7KNtYRU/eNbvQ==, tarball: https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e}
+    version: 6.1.0-beta.340
 
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
@@ -4810,25 +4810,25 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@xterm/addon-fit@0.12.0-beta.288(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84)':
+  '@xterm/addon-fit@0.12.0-beta.336(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e)':
     dependencies:
-      '@xterm/xterm': https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84
+      '@xterm/xterm': https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e
 
-  '@xterm/addon-image@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84#path:addons/addon-image': {}
+  '@xterm/addon-image@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e#path:addons/addon-image': {}
 
-  '@xterm/addon-search@0.17.0-beta.288(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84)':
+  '@xterm/addon-search@0.17.0-beta.334(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e)':
     dependencies:
-      '@xterm/xterm': https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84
+      '@xterm/xterm': https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e
 
-  '@xterm/addon-web-links@0.13.0-beta.288(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84)':
+  '@xterm/addon-web-links@0.13.0-beta.334(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e)':
     dependencies:
-      '@xterm/xterm': https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84
+      '@xterm/xterm': https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e
 
-  '@xterm/addon-webgl@0.20.0-beta.287(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84)':
+  '@xterm/addon-webgl@0.20.0-beta.333(@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e)':
     dependencies:
-      '@xterm/xterm': https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84
+      '@xterm/xterm': https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e
 
-  '@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/4814db542e2adcbfeb7dd193971c1d39250e2c84': {}
+  '@xterm/xterm@https://codeload.github.com/gmuxapp/xterm.js/tar.gz/8a1f9633b4bd3a6289d0ff842e96cfff25dd983e': {}
 
   acorn-jsx@5.3.2(acorn@8.19.0):
     dependencies:
