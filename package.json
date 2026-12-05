@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "gmux monorepo",
-  "packageManager": "pnpm@10.32.1",
+  "packageManager": "pnpm@10.34.9",
   "scripts": {
     "build": "moon run :build",
     "dev": "./scripts/dev-kill.sh && moon run :dev",
