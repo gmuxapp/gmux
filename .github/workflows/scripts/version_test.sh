@@ -261,15 +261,22 @@ echo "breaking (release) commit still surfaces:"
 # not be announced (or bump the version) either. Regression: v2.2.0's
 # release PR listed #544 although #545 had reverted it.
 #
-# The repo squash-merges with the PR title as subject and the PR body
-# as body, so main sees these shapes (all written by hand here, so the
-# tests don't depend on the runner's git version):
+# The repo squash-merges: subject = PR title + " (#M)", body = PR body.
+# PR titles carry no "(#N)" of their own, so the shapes main really
+# sees are:
 #
-#   revert: <what> (#N) (#M)            hand-written, like #545
-#   Revert "feat: x (#N)" (#M)          GitHub's Revert button, body
-#                                       "Reverts gmuxapp/gmux#N"
-#   This reverts commit <sha>.          git revert's trailer, if kept
-#   Reapply "feat: x"                   git >= 2.43 reverting a revert
+#   revert: <title> (#N) (#M)          hand-titled revert, like #545
+#   Revert "<title>" (#M)              GitHub's Revert button; body
+#                                      "Reverts gmuxapp/gmux#N"
+#   Reapply "<rest of revert subject>" (#M)
+#                                      git reverting a `Revert "…"`;
+#                                      keeps that subject verbatim
+#   This reverts commit <sha>.         git's trailer, if it survives
+#
+# Contract: a body that names targets ("Reverts …#N" lines, git's
+# trailer) is authoritative. Otherwise the (#K) ending the subject,
+# after dropping the commit's own (#M), is the target. Nothing else
+# counts; when in doubt nothing is hidden.
 
 # changelog_after REPO: run version.sh and print the changelog.
 changelog_after() {
@@ -280,8 +287,7 @@ changelog_after() {
 echo ""
 echo "Reverted commits:"
 (
-  # #545's shape: target named by PR number in a conventional subject,
-  # body is free prose.
+  # #545's real shape: target in the title, body is free prose.
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
   commit "fix: keep me (#3)"
@@ -290,34 +296,67 @@ echo "Reverted commits:"
 
   assert_eq "reverted feat does not bump minor" "v1.0.1" "$(run_version "$tmp" --dry-run)"
   changelog=$(changelog_after "$tmp")
-  assert_contains     "unrelated fix still listed"        "keep me"          "$changelog"
-  assert_not_contains "revert: (#N) (#M) target hidden"    "peer-link health" "$changelog"
+  assert_contains     "unrelated fix still listed"          "keep me"          "$changelog"
+  assert_not_contains "revert: <title> (#N) target hidden"  "peer-link health" "$changelog"
 )
 (
-  # GitHub's Revert button, squash-merged.
+  # GitHub's Revert button: the title has no #N, the body names it.
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
   commit "feat: kept feature (#1)"
   commit "feat: button feature (#2)"
-  commit 'Revert "feat: button feature (#2)" (#3)' -m "Reverts gmuxapp/gmux#2"
+  commit 'Revert "feat: button feature" (#3)' -m "Reverts gmuxapp/gmux#2"
 
   changelog=$(changelog_after "$tmp")
-  assert_contains     "unreverted feat still listed"      "kept feature"   "$changelog"
-  assert_not_contains "Revert button target hidden"       "button feature" "$changelog"
+  assert_contains     "unreverted feat still listed" "kept feature"   "$changelog"
+  assert_not_contains "Revert button target hidden"  "button feature" "$changelog"
 )
 (
-  # Target named only in the body ("Reverts <repo>#N").
+  # PR bodies edited in the browser can carry CRLF line endings.
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
-  commit "fix: keep me (#5)"
-  commit "feat: the thing (#6)"
-  commit "revert: drop the thing again (#7)" -m "Reverts gmuxapp/gmux#6"
+  commit "feat: button feature (#2)"
+  commit 'Revert "feat: button feature" (#3)' --cleanup=verbatim -m $'Reverts gmuxapp/gmux#2\r\n\r\nBroke the build.\r'
 
-  changelog=$(changelog_after "$tmp")
-  assert_not_contains "body 'Reverts <repo>#N' target hidden" "the thing (" "$changelog"
+  assert_not_contains "CRLF Reverts line still counts" "button feature" "$(changelog_after "$tmp")"
 )
 (
-  # git's trailer, short or full SHA; a fully reverted history is no release.
+  # A Reverts line that is prose, or names another repo, names nothing;
+  # the subject's (#K) is used instead.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: other repo number (#5)"
+  commit "feat: target feature (#6)"
+  commit "revert: target feature (#6) (#7)" -m $'Reverts vercel/next.js#5\nReverts the squash of #6; #5 stays.'
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "prose Reverts line: subject target hidden" "target feature"     "$changelog"
+  assert_contains     "foreign-repo/prose #5 not hidden"          "other repo number"  "$changelog"
+)
+(
+  # Without the body line the button's title names nothing: keep it.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: button feature (#2)"
+  commit 'Revert "feat: button feature" (#3)' -m "Didn't work out."
+
+  assert_contains "nameless revert hides nothing" "button feature" "$(changelog_after "$tmp")"
+)
+(
+  # Every #N on a Reverts line counts.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "fix: keep me (#3)"
+  commit "feat: first half (#4)"
+  commit "feat: second half (#5)"
+  commit "revert: drop both halves (#6)" -m "Reverts #4 and #5"
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "'Reverts #4 and #5' hides #4" "first half"  "$changelog"
+  assert_not_contains "'Reverts #4 and #5' hides #5" "second half" "$changelog"
+)
+(
+  # git's trailer, full or short SHA; a fully reverted history is no release.
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
   commit "feat: only change"
@@ -329,28 +368,29 @@ echo "Reverted commits:"
   assert_contains "short-SHA trailer: still a no-op release" "No releasable commits" "$(run_script "$tmp")"
 )
 (
-  # Revert button on a revert re-lands the original.
+  # Revert button on a button revert re-lands the original.
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
   commit "feat: relanded feature (#8)"
-  commit 'Revert "feat: relanded feature (#8)" (#9)' -m "Reverts gmuxapp/gmux#8"
-  commit 'Revert "Revert "feat: relanded feature (#8)" (#9)" (#10)' -m "Reverts gmuxapp/gmux#9"
+  commit 'Revert "feat: relanded feature" (#9)' -m "Reverts gmuxapp/gmux#8"
+  commit 'Revert "Revert "feat: relanded feature"" (#10)' -m "Reverts gmuxapp/gmux#9"
 
   assert_eq "button re-land bumps minor" "v1.1.0" "$(run_version "$tmp" --dry-run)"
   assert_contains "button re-land listed" "relanded feature" "$(changelog_after "$tmp")"
 )
 (
-  # Revert button on a #545-style revert re-lands #4.
+  # Revert button on #545's shape re-lands #4 (reviewer's blocker 1).
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
   commit "feat(daemon): surface peer-link health (#4)"
   commit "revert: peer-link health + diagnostics (#4) (#5)" -m "Too complex for a patch release."
-  commit 'Revert "revert: peer-link health + diagnostics (#4) (#5)" (#11)' -m "Reverts gmuxapp/gmux#5"
+  commit 'Revert "revert: peer-link health + diagnostics (#4)" (#11)' -m "Reverts gmuxapp/gmux#5"
 
-  assert_contains "re-land of a #545-style revert listed" "peer-link health" "$(changelog_after "$tmp")"
+  assert_contains "button re-land of a #545-style revert listed" "peer-link health" "$(changelog_after "$tmp")"
 )
 (
-  # git >= 2.43 names a revert of a revert `Reapply "<orig>"`.
+  # git >= 2.43 names a revert of a revert `Reapply "…"` (local history,
+  # trailers intact).
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
   commit "feat: reapplied feature"
@@ -360,16 +400,92 @@ echo "Reverted commits:"
 
   assert_contains "Reapply (git trailer) re-lands" "reapplied feature" "$(changelog_after "$tmp")"
 )
+for reapply_body in "Reverts gmuxapp/gmux#13" "Fixed now, bringing it back."; do
+  (
+    # git keeps the revert's subject verbatim, so a squashed Reapply of
+    # `Revert "feat: x (#12)" (#13)` ends in "(#13) (#14)" (blocker 2).
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    make_repo "$tmp"; cd "$tmp"
+    commit "feat: reapplied feature (#12)"
+    commit 'Revert "feat: reapplied feature (#12)" (#13)' -m "Reverts gmuxapp/gmux#12"
+    commit 'Reapply "feat: reapplied feature (#12)" (#13) (#14)' -m "$reapply_body"
+
+    assert_eq "squashed Reapply ($reapply_body): bumps minor" "v1.1.0" "$(run_version "$tmp" --dry-run)"
+    assert_contains "squashed Reapply ($reapply_body): re-lands" "reapplied feature" "$(changelog_after "$tmp")"
+  )
+done
 (
-  # Reapply squash-merged: the PR body replaced git's trailer, so only
-  # the subject says what comes back.
+  # Reverting the Reapply hides the original again.
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   make_repo "$tmp"; cd "$tmp"
+  commit "fix: keep me (#11)"
   commit "feat: reapplied feature (#12)"
   commit 'Revert "feat: reapplied feature (#12)" (#13)' -m "Reverts gmuxapp/gmux#12"
-  commit 'Reapply "feat: reapplied feature (#12)" (#14)' -m "Fixed now, bringing it back."
+  commit 'Reapply "feat: reapplied feature (#12)" (#13) (#14)' -m "Reverts gmuxapp/gmux#13"
+  commit 'Revert "Reapply "feat: reapplied feature (#12)" (#13)" (#15)' -m "Reverts gmuxapp/gmux#14"
 
-  assert_contains "Reapply (squashed, no trailer) re-lands" "reapplied feature" "$(changelog_after "$tmp")"
+  assert_eq "revert of a Reapply: patch only" "v1.0.1" "$(run_version "$tmp" --dry-run)"
+  assert_not_contains "revert of a Reapply hides the original" "reapplied feature" "$(changelog_after "$tmp")"
+)
+(
+  # An (#N) in the middle of a title is never a target.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "fix: the original fix (#40)"
+  commit "feat: port the (#40) fix to windows (#41)"
+  commit "revert: port the (#40) fix to windows (#41) (#42)"
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "revert of #41 hides #41"           "fix to windows"    "$changelog"
+  assert_contains     "mid-title (#40) in #41 not hidden" "the original fix"  "$changelog"
+)
+(
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "fix: the original fix (#40)"
+  commit "feat: port the (#40) fix to windows (#41)"
+  commit "revert: the original fix (#40) (#43)"
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "revert of #40 hides #40"                   "the original fix" "$changelog"
+  assert_contains     "#41, which mentions (#40), stays listed"   "fix to windows"   "$changelog"
+)
+(
+  # A body that names a target overrides the title's (#K).
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: first attempt (#30)"
+  commit "feat: second attempt (#31)"
+  commit "revert: second attempt, keep the first (#30) (#32)" -m "Reverts gmuxapp/gmux#31"
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "body target hidden"          "second attempt (" "$changelog"
+  assert_contains     "title (#K) ignored when body names one" "first attempt"   "$changelog"
+)
+(
+  # Only the (#K) ending the title counts: "superseded by #7" is prose.
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: thing (#4)"
+  commit "feat: better thing (#7)"
+  commit "revert: thing (#4), superseded by #7 (#8)" -m "Reverts gmuxapp/gmux#4"
+
+  changelog=$(changelog_after "$tmp")
+  assert_not_contains "'superseded by #7' revert hides #4" "- thing (" "$changelog"
+  assert_contains     "'superseded by #7' keeps #7"        "better thing" "$changelog"
+)
+(
+  # Same title, no body line: the title doesn't end in a target, so
+  # nothing is hidden (a stray bullet beats a silent loss).
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  make_repo "$tmp"; cd "$tmp"
+  commit "feat: thing (#4)"
+  commit "feat: better thing (#7)"
+  commit "revert: thing (#4), superseded by #7 (#8)"
+
+  changelog=$(changelog_after "$tmp")
+  assert_contains "ambiguous title keeps #7" "better thing" "$changelog"
+  assert_contains "ambiguous title keeps #4" "- thing (" "$changelog"
 )
 (
   # A revert's prose may cite other commits; only its target is hidden.
@@ -379,11 +495,11 @@ echo "Reverted commits:"
   cited=$(git rev-parse --short=8 HEAD)
   commit "feat: target feature (#16)"
   target=$(git rev-parse --short=8 HEAD)
-  commit "revert: target feature (#16) (#17)" -m "Reverts the squash of #16 (\`$target\`). Its follow-up \`$cited\` (merged as $cited) stays."
+  commit "revert: target feature (#16) (#17)" -m "Reverts the squash of #16 (\`$target\`). Its follow-up \`$cited\` (merged as $cited) and #15 stay."
 
   changelog=$(changelog_after "$tmp")
-  assert_not_contains "revert target hidden"                    "target feature" "$changelog"
-  assert_contains     "SHA cited in a revert's prose stays listed" "cited feature" "$changelog"
+  assert_not_contains "revert target hidden"                       "target feature" "$changelog"
+  assert_contains     "SHA and #N cited in a revert's prose stay listed" "cited feature" "$changelog"
 )
 (
   # Only revert commits hide anything.
