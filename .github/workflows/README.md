@@ -43,7 +43,7 @@ Commit prefixes determine release behavior:
   - If the body names any, only those: every #N on lines that hold nothing but `Reverts` and refs (`Reverts gmuxapp/gmux#N`, which GitHub's Revert button writes into the PR body and squash merging keeps; `Reverts #4 and #5`), and the SHA after `This reverts commit`.
   - Otherwise the `(#K)` ending the subject once the revert's own `(#M)` is dropped: `revert: <title> (#K) (#M)`. A `#N` anywhere else in the subject or body is prose and is ignored. The button's own title, `Revert "<title>" (#M)`, names nothing.
 
-  When in doubt nothing is hidden. Reverting a revert (with the button, or git's `Reapply "…"`) re-lands the original; reverting that again hides it again. Reverting a commit from an earlier release says nothing in the changelog. See AGENTS.md for how to title a revert PR.
+  When in doubt nothing is hidden. Reverting a revert (with the button, or git's `Reapply "…"`) re-lands the original; reverting that again hides it again. A revert of a revert that names no target, such as `Reapply "feat: x (#12)"` with no PR suffix or a button revert whose body line was deleted, leaves the original hidden, which is why the `Reverts gmuxapp/gmux#N` body line matters. Reverting a commit from an earlier release says nothing in the changelog. See AGENTS.md for how to title a revert PR.
 
 Scopes are optional but encouraged for monorepo areas. Use `feat(peering): ...`, `fix(web): ...`, `docs(cli): ...`, etc. The scope appears as a bold tag in the changelog bullet: `- **(peering)** reconnect after system sleep`. Unscoped commits render without the tag.
 
