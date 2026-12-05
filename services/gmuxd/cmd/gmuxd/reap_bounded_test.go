@@ -79,7 +79,7 @@ func TestOrphanReapingIsBoundedPerRunner(t *testing.T) {
 	var epMu sync.Mutex
 	endpoints := []string{installed.ep, wedged}
 	setEndpoints := func(eps ...string) { epMu.Lock(); endpoints = eps; epMu.Unlock() }
-	var reported []string
+	var reported, notices []string
 	var repMu sync.Mutex
 	boot, err := newBootstrap(BootstrapConfig{ComposeMinInterval: -1,
 		Store: store, Runners: productionRunnerClient{}, Control: productionRunnerControl{},
@@ -94,6 +94,11 @@ func TestOrphanReapingIsBoundedPerRunner(t *testing.T) {
 			reported = append(reported, err.Error())
 			repMu.Unlock()
 		}),
+		Notices: func(_ context.Context, msg string) {
+			repMu.Lock()
+			notices = append(notices, msg)
+			repMu.Unlock()
+		},
 		Clock:        func() centralstore.UnixMillis { return 100 },
 		RunnerBudget: budget, ConvergeDeadline: 5 * time.Second,
 	})
@@ -124,6 +129,17 @@ func TestOrphanReapingIsBoundedPerRunner(t *testing.T) {
 	// A slow orphan answers well inside the budget. It must still be
 	// classified and reaped, after the wedged endpoint.
 	slowOrphan := func(name string) *protocolRunner { return orphanWith(name, budget/10) }
+	noticesFor := func(ep, about string) int {
+		repMu.Lock()
+		defer repMu.Unlock()
+		n := 0
+		for _, m := range notices {
+			if strings.Contains(m, ep) && strings.Contains(m, about) {
+				n++
+			}
+		}
+		return n
+	}
 	reapErrorsFor := func(ep string) []string {
 		repMu.Lock()
 		defer repMu.Unlock()
@@ -177,17 +193,39 @@ func TestOrphanReapingIsBoundedPerRunner(t *testing.T) {
 
 	// A runner that answers /meta but never answers /reap. The reap is
 	// bounded too, and running out of time on it is an unknown outcome, not
-	// an error.
+	// an error. It is made visible once when it starts and once when the
+	// orphan finally answers, never on every pass.
 	t.Run("orphan hangs on its reap", func(t *testing.T) {
 		hanging := orphanWith("1si1fsne.sock", 0)
-		hanging.onReap = func(req *http.Request) { <-req.Context().Done() }
+		var hang atomic.Bool
+		hang.Store(true)
+		hanging.onReap = func(req *http.Request) {
+			if hang.Load() {
+				<-req.Context().Done()
+			}
+		}
 		setEndpoints(installed.ep, hanging.ep)
 		scan(t)
-		if got := hanging.reapCalls.Load(); got == 0 {
-			t.Fatal("the hanging orphan was never asked to reap")
+		scan(t)
+		if got := hanging.reapCalls.Load(); got != 2 {
+			t.Fatalf("the hanging orphan was asked to reap %d times, want once per pass", got)
+		}
+		if hanging.reaped.Load() {
+			t.Fatal("an unanswered reap was counted as done")
 		}
 		if errs := reapErrorsFor(hanging.ep); len(errs) != 0 {
 			t.Fatalf("a reap that ran out of time was reported as an error: %v", errs)
+		}
+		if got := noticesFor(hanging.ep, "did not answer its reap"); got != 1 {
+			t.Fatalf("unanswered-reap notices = %d over two passes, want exactly 1: %v", got, notices)
+		}
+		hang.Store(false)
+		scan(t)
+		if !hanging.reaped.Load() {
+			t.Fatal("the orphan was not reaped once it answered")
+		}
+		if got := noticesFor(hanging.ep, "answered its reap"); got != 1 {
+			t.Fatalf("recovery notices = %d, want exactly 1: %v", got, notices)
 		}
 	})
 
@@ -268,7 +306,7 @@ func TestOrphanReapingProbesRunnersConcurrently(t *testing.T) {
 	if _, err := boot.Converge(context.Background()); err != nil {
 		t.Fatalf("Converge: %v", err)
 	}
-	if err := boot.reapOrphans(context.Background(), eps); err != nil {
+	if err := boot.reapOrphans(context.Background(), "test", eps); err != nil {
 		t.Fatalf("reapOrphans: %v", err)
 	}
 	select {

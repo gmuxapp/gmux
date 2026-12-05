@@ -140,6 +140,11 @@ func startProtocolRunner(t *testing.T, dir, name string, id centralstore.Session
 			r.reapCalls.Add(1)
 			if r.onReap != nil {
 				r.onReap(req)
+				// "reaped" means the reap completed while the daemon was
+				// still waiting for the answer, not merely that it ran.
+				if req.Context().Err() != nil {
+					return
+				}
 			}
 			want := req.Header.Get("X-Gmux-Expect-Incarnation")
 			if want == "" {
@@ -229,7 +234,7 @@ func TestReapKillsExactlyTheClassifiedRunner(t *testing.T) {
 	h, _ := newReapHarness(t, session)
 	loser := startProtocolRunner(t, h.dir, "1si1fsnc.sock", session, false)
 
-	reaped, err := h.boot.Coordinator.ReapOrphans(context.Background(), []string{loser.ep}, 0)
+	reaped, _, err := h.boot.Coordinator.ReapOrphans(context.Background(), []string{loser.ep}, 0)
 	if err != nil {
 		t.Fatalf("ReapOrphans: %v", err)
 	}
@@ -257,7 +262,7 @@ func TestReapDoesNotKillAPreProtocolReplacement(t *testing.T) {
 	var replacement *protocolRunner
 	loser.afterMeta = func() { replacement = loser.handOver(t, h.dir, true) }
 
-	reaped, err := h.boot.Coordinator.ReapOrphans(context.Background(), []string{loser.ep}, 0)
+	reaped, _, err := h.boot.Coordinator.ReapOrphans(context.Background(), []string{loser.ep}, 0)
 	if err != nil {
 		t.Fatalf("ReapOrphans: %v", err)
 	}
@@ -299,7 +304,7 @@ func TestReapDoesNotKillAProtocolAwareReplacement(t *testing.T) {
 	var replacement *protocolRunner
 	loser.afterMeta = func() { replacement = loser.handOver(t, h.dir, false) }
 
-	if _, err := h.boot.Coordinator.ReapOrphans(context.Background(), []string{loser.ep}, 0); err != nil {
+	if _, _, err := h.boot.Coordinator.ReapOrphans(context.Background(), []string{loser.ep}, 0); err != nil {
 		t.Fatalf("ReapOrphans: %v", err)
 	}
 	if replacement == nil {
@@ -377,7 +382,7 @@ func TestRepeatedSweepsPastAPreProtocolOccupantAreSilent(t *testing.T) {
 	legacy := startProtocolRunner(t, h.dir, "1grjqma6.sock", session, true)
 
 	for range 50 {
-		if _, err := h.boot.Coordinator.ReapOrphans(context.Background(), []string{legacy.ep}, 0); err != nil {
+		if _, _, err := h.boot.Coordinator.ReapOrphans(context.Background(), []string{legacy.ep}, 0); err != nil {
 			t.Fatalf("ReapOrphans: %v", err)
 		}
 	}

@@ -470,7 +470,7 @@ func abandonedRecoveryCandidate(endpoint string, err error) (centralstore.Sessio
 // StartPostConvergence repairs runtime state before publishing the first
 // subscriber-visible matched pair. Callers create listeners only after return.
 func (b *Bootstrap) StartPostConvergence(ctx context.Context, endpoints []string) error {
-	if err := b.reapOrphans(ctx, endpoints); err != nil {
+	if err := b.reapOrphans(ctx, "bootstrap initial reap", endpoints); err != nil {
 		return fmt.Errorf("bootstrap initial reap: %w", err)
 	}
 	if err := b.Reconcile(ctx); err != nil {
@@ -494,20 +494,26 @@ func (b *Bootstrap) StartPostConvergence(ctx context.Context, endpoints []string
 // runnerProbeWorkers at a time, one endpoint per call, with every runner call
 // bounded by the runner budget.
 //
-// The reaper talks to runners over a transport with no deadline of its own.
-// Without a bound, one runner that accepts a connection and never answers (a
-// SIGSTOPped gmux, say) holds the caller forever. At startup that means no
-// first view, no TCP listener and no triggers, and in the periodic scan no
-// further discovery. The bound is per runner call (see ReapOrphans), so a
-// stuck runner costs one budget per call it stalls, and the worker pool keeps
-// up to runnerProbeWorkers stuck runners from adding up. An endpoint that runs
-// out of budget is not reaped this pass, the same as an unreachable one: the
-// next discovery pass looks at it again.
+// The reaper's /meta probe goes over a transport with no deadline of its own
+// (/reap carries a 3 s client timeout). Without a bound, one runner that
+// accepts a connection and never answers (a SIGSTOPped gmux, say) holds the
+// caller forever. At startup that means no first view, no TCP listener and no
+// triggers, and in the periodic scan no further discovery. The bound is per
+// runner call (see ReapOrphans), so a stuck runner costs one budget per call
+// it stalls, and the worker pool keeps up to runnerProbeWorkers stuck runners
+// from adding up. An endpoint that runs out of budget is not reaped this pass,
+// the same as an unreachable one: the next discovery pass looks at it again.
+//
+// An orphan whose reap runs out of time is retried every pass, and each
+// attempt holds its session's lifecycle claim, so a stop or restart of that
+// session can meanwhile be refused as a reap in flight. That is reported once
+// when it starts and once when the orphan is finally reaped (see
+// noteUnansweredReap), never on every pass.
 //
 // Concurrent calls are safe. ReapOrphans keeps no state between endpoints,
 // and the per-session lifecycle claim it takes makes a second caller for the
 // same session skip it this pass rather than race it.
-func (b *Bootstrap) reapOrphans(ctx context.Context, endpoints []string) error {
+func (b *Bootstrap) reapOrphans(ctx context.Context, phase string, endpoints []string) error {
 	runnerBudget, _, _, _ := b.bounds()
 	sem := make(chan struct{}, runnerProbeWorkers)
 	var wg sync.WaitGroup
@@ -524,9 +530,12 @@ dispatch:
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if _, err := b.Coordinator.ReapOrphans(ctx, []string{ep}, runnerBudget); err != nil {
+			reaped, unanswered, err := b.Coordinator.ReapOrphans(ctx, []string{ep}, runnerBudget)
+			if err != nil {
 				errOnce.Do(func() { firstErr = err })
+				return
 			}
+			b.noteReapOutcome(ctx, phase, ep, len(reaped) > 0, unanswered)
 		}()
 	}
 	wg.Wait()
@@ -599,7 +608,7 @@ func (b *Bootstrap) Scan(ctx context.Context) error {
 	// Endpoints that vanished (reaped, or unlinked by their runner) will never
 	// clear their own diagnostic state, so drop it here.
 	b.diag.retain(eps)
-	if err := b.reapOrphans(ctx, eps); err != nil {
+	if err := b.reapOrphans(ctx, "bootstrap periodic", eps); err != nil {
 		if b.cfg.Errors != nil {
 			b.cfg.Errors.Error(ctx, fmt.Errorf("bootstrap periodic reap: %w", err))
 		}

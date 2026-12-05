@@ -41,7 +41,13 @@ import (
 type diagKey struct {
 	endpoint string
 	socket   socklease.Ident
+	// subject separates independent diagnoses of one endpoint: "" for
+	// registration, diagReap for the orphan reaper. An orphan carries both,
+	// and sharing one entry would make each overwrite the other on every pass.
+	subject string
 }
+
+const diagReap = "reap"
 
 // endpointDiag remembers the last reported message per endpoint incarnation so
 // discovery can report transitions instead of steady states.
@@ -86,6 +92,21 @@ func (d *endpointDiag) clearEndpoint(ep string) bool {
 	return found
 }
 
+// clearSubject forgets one subject's entries for a pathname and reports
+// whether there were any.
+func (d *endpointDiag) clearSubject(ep, subject string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	found := false
+	for key := range d.last {
+		if key.endpoint == ep && key.subject == subject {
+			delete(d.last, key)
+			found = true
+		}
+	}
+	return found
+}
+
 // retain drops every entry whose pathname is no longer being enumerated. Reaped
 // and vanished endpoints never come back to clear themselves, so without this
 // the map grows for the life of the daemon.
@@ -122,6 +143,26 @@ func (b *Bootstrap) notice(ctx context.Context, format string, args ...any) {
 func (b *Bootstrap) report(ctx context.Context, err error) {
 	if b.cfg.Errors != nil {
 		b.cfg.Errors.Error(ctx, err)
+	}
+}
+
+// noteReapOutcome reports an orphan whose reap goes unanswered, once when
+// that starts and once when the orphan is finally reaped. In between it is
+// retried silently every pass. An endpoint that vanishes meanwhile (the
+// runner did act on a reap after all) is forgotten by retain.
+func (b *Bootstrap) noteReapOutcome(ctx context.Context, phase, ep string, reaped bool, unanswered []sessioncoord.UnansweredReap) {
+	if reaped {
+		if b.diag.clearSubject(ep, diagReap) {
+			b.notice(ctx, "%s: orphan runner %s answered its reap and was reaped", phase, ep)
+		}
+		return
+	}
+	for _, u := range unanswered {
+		key := diagKey{endpoint: u.Endpoint, socket: endpointIdent(u.Endpoint), subject: diagReap}
+		if b.diag.note(key, "unanswered") {
+			b.notice(ctx, "%s: orphan runner %s (session %s) did not answer its reap in time; retrying every pass, and until it answers a stop or restart of %s may be refused as a reap in flight",
+				phase, u.Endpoint, u.SessionID, u.SessionID)
+		}
 	}
 }
 
